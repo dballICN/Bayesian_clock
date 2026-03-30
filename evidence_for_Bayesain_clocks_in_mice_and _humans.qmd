@@ -1,0 +1,1129 @@
+---
+title: "Photoentrainment in Mammals as Bayesian Inference"
+authors: 
+  - name: "*Danny M. Ball & Maarten Speekenbrink"
+  
+format:
+  html:
+    toc: false
+    toc-depth: 1
+    number-sections: false
+    theme: cosmo
+    math:
+      method: mathjax
+---
+
+```{r setup, include=FALSE}
+# Global options to suppress warnings across all chunks
+knitr::opts_chunk$set(warning = FALSE)
+
+# Required libraries
+library(circular)
+library(ggplot2)
+library(dplyr)
+library(readr)
+library(dplyr)
+library(lubridate)
+library(ggplot2)
+library(gridExtra)
+library(mvtnorm)  # For multivariate log-normal likelihood
+```
+## Abstract
+For biological clocks to be useful, they need to align with astronomical time, determined by the Earth’s 24-hour rotation. In mammals, this is predominantly accomplished through a process called photoentrainment (figure 1), whereby light is captured by the retina and transmitted to the brain’s central circadian clock, the suprachiasmatic nucleus, to help synchronize daily rhythms of physiology and behaviour with the solar day. Here, we suggest that photoentrainment can be understood within a Bayesian framework. In this view, the central clock maintains an internal estimate of circadian phase (the prior), representing the time of day, and uses this to generate predictions about the probability of observing environmental time cues, such as the magnitude of ambient light intensity (the likelihood). These predictions are combined with incoming sensory input to update the estimate of time (the posterior), with the relative influence of each component determined by their uncertainty. Using this framework, we describe how the central clock may maintain synchrony with the solar day under noisy and variable light environments. We show how circadian phenomena, including the shape of phase response curves, can emerge from the interaction between the clock’s internal state, its phase, and the probability of encountering light at different times of day as determined by light history. We further consider how differences in light sensitivity between species, such as mice and humans, may reflect adaptation to the statistical structure of natural illumination rather than fundamental differences in circadian mechanisms. Finally, we describe how multiple components of light, including intensity and spectral composition, may be integrated according to their reliability to refine estimates of time of day.
+
+
+## Introduction
+A fundamental challenge for the mammalian brain’s central circadian clock, the suprachiasmatic nucleus, is to extract biologically meaningful timing information from a noisy and perpetually fluctuating light environment. The light–dark cycle is the primary time-setting cue for the circadian system in mammals. Through a process called photoentrainment (figure 1), changes in ambient light are captured by the retina, and specialised retinal ganglion cells transmit signals to the central clock, advancing or delaying its endogenous phase if it is running slow or fast relative to astronomical time determined by the Earth's 24-hour rotation. While circadian research has been successful in defining the general principles of photoentrainment in mammals experimentally, less is known about how the central clock maintains synchrony with the solar day in natural light environments. Natural light is highly variable. For example, while the intensity of natural light spans many orders of magnitude, indicating the difference between day and night, light can have significantly different values at the same time across days, for example due to differences in weather conditions and across seasons. This means absolute light intensity alone may be a blunt time-giving cue, i.e. it is dark, it must be night; it is light, it must be day. To reduce ambiguity about the time of day, the central clock integrates multiple features of light. This is especially informative at twilight, during the transition of dawn and dusk, where the central clock may derive a high-resolution estimate of time. At twilight, the sun’s low position in the sky increases the path length of light through the atmosphere, resulting in greater scattering of short wavelengths and a relative shift towards longer-wavelength (red) light at dawn and dusk. The duration of light exposure, and the direction and rate of change of illuminance and spectral composition, also carry time information. However, a problem arises when the information provided by these components does not agree. Any individual cue may be intermittent or change rapidly due to behaviour, for instance the flickering of light while passing under trees, or provide conflicting information about the time of day. It is not understood how the central clock resolves this potential conflict between timing signals or how much it should shift its phase, given that any cue can typically arise from a range of possible values.
+
+It is feasible that the variability in natural light is actually useful for circadian timekeeping. Light varies systematically across the day (Figure 2). For example, light during the daytime is not only brighter than at night but also substantially more variable, meaning the range of possible light intensities typically experienced is greater compared to the relatively constrained range observed at night. This may aid the central clock in integrating timing cues according to their reliability, i.e. the probability of encountering them at different phases of the circadian cycle, in weighted combinations to estimate the most likely time of day. This aligns with a Bayesian perspective, which suggests that brains use probabilistic representations of the world, using parameters such as central tendency, variance, and approximate sample size to interpret the environment, with variability forming part of the computational process. Here we propose that circadian photoentrainment may be understood as a form of Bayesian inference, suggesting that the clock uses its internal phase (the prior; the time represented by the clock) and the degree of certainty about it to generate predictions about how likely it is to observe a timing cue (the likelihood), for instance the decrease in magnitude and shift in spectral composition of ambient light in the evening, combining them in a weighted average to arrive at the most likely estimate of the true, astronomical time of day (the posterior). In this model, the predictions are shaped by light history that represents the probabilistic structure of the light–dark environment. This captures two properties of the central clock. First, its response to a light stimulus is state-dependent, meaning that prior light history changes the clock’s internal state, which in turn alters the influence of light on phase shifts. Second, the magnitude and direction of phase shifts depend on circadian phase, such that light in the morning advances the clock, whereas light in the evening delays it. We use phase response curves to describe how combinations of internal state, internal phase, and the probability of encountering light at different circadian phases, which depend on light history, shape the clock’s response to light.
+Phase response curves describe the clock’s phase-shifting behaviour in response to a light stimulus presented at different times in the circadian cycle. Light in the subjective morning advances the clock, light in the evening delays it, and light in the middle of the subjective day is often described as having little or no effect. The magnitude of the phase shift depends on circadian time, with the largest shifts occurring close to subjective midnight and diminishing towards midday, giving rise to the characteristic shape of the PRC (Khalsa et al., 2003). Here we describe PRCs as a form of prediction error, where the response to light depends on how surprising it is given the clock’s estimate of time and the expected values of light derived from its internal likelihood model of the light environment.
+
+```{r, echo=FALSE}
+# Load light data taken from Lucas et al, using real world light recordings using a wrist worn acticigraph.
+light <- read_csv("light_exposure.csv", show_col_types = FALSE)
+
+if ("datatime" %in% names(light) && !"datetime" %in% names(light)) {
+  light <- light %>% rename(datetime = datatime)
+}
+
+light <- light %>% 
+  mutate(
+    datetime = ymd_hms(datetime),
+    hour     = hour(datetime),
+    PhotopicLux = as.numeric(PhotopicLux),
+    logLux   = log10(PhotopicLux + 0.1)       # avoid log(0)
+  )
+
+# Compute mean and SD in log space
+hourly <- light %>% 
+  group_by(hour) %>%
+  summarise(
+    mean_log = mean(logLux, na.rm = TRUE),
+    sd_log   = sd(logLux,   na.rm = TRUE),
+    ymin = mean_log - sd_log,
+    ymax = mean_log + sd_log,
+    .groups = "drop"
+  )
+
+ggplot(hourly, aes(x = hour, y = mean_log)) +
+  geom_ribbon(aes(ymin = ymin, ymax = ymax),
+              fill = "blue", alpha = 0.4) +
+  geom_line(size = 1.2, colour = "black") +
+  geom_point(size = 3, colour = "red") +
+  scale_y_continuous(
+    name = "Photopic Lux",
+    breaks = log10(c(0.1, 1, 10, 100, 1000, 10000, 100000)),
+    labels = c("0.1", "1", "10", "100", "1k", "10k", "100k")
+  ) +
+  labs(
+    title = "Photopic Lux Across the Day (Mean ± SD in LOG Space)",
+    x = "Hour of Day"
+  ) +
+  theme_minimal(base_size = 16)
+```
+
+<div style="text-align:center; padding-top:10px; font-size:0.75rem; border:1px solid #ccc; padding:5px; margin-top:5px;">
+<strong>Figure 1: Group-averaged photopic illuminance across the 24-hour day.
+</strong> This plot shows photopic illuminance measured for one week in 59 UK adults using a wrist-worn spectrometer, with data taken from Didikoglu et al. (2023). The x-axis represents clock time, divided into 1-hour intervals, and the y-axis shows photopic illuminance on a log₁₀ (lux) scale. Light exposure measurements were pooled across participants and averaged within each hour of the day. Photopic illuminance values were log₁₀-transformed because environmental light exposure spans several orders of magnitude and is strongly right-skewed. For each hour, the mean and standard deviation were calculated in log space. The black line and red points show the hourly mean, while the shaded region indicates ±1 standard deviation. The plot shows higher light levels and greater variability during the day, consistent with changing exposure as people move between indoor and outdoor environments, as well as natural variability in ambient light possibly due to factors such as cloud cover. At night, light levels are lower and less variable, reflecting more stable dim light exposure.
+</div>
+
+```{r, echo=FALSE}
+knitr::include_graphics("photoentrain.png")
+```
+<div style="text-align:center; padding-top:10px; font-size:0.75rem; border:1px solid #ccc; padding:5px; margin-top:5px;">
+<strong>Figure 1: Photoentrainment in mammals </strong> The central circadian clock, the suprachiasmatic nucleus (SCN), located in the anterior hypothalamus at the base of the third ventricle, just above the optic chiasm, acts as a master pacemaker and regulates a network of peripheral clocks that control daily cycles of physiology and behaviour, collectively referred to as circadian rhythms. Although the SCN generates an endogenous oscillation close to 24 hours, it does not run precisely and requires daily adjustment so that subjective circadian time remains aligned with astronomical time determined by the Earth’s rotation. The light–dark cycle is the primary timing cue for the circadian system in mammals. Through a process called photoentrainment, light is detected by the retina and transmitted to the SCN. The central clock is primarily adjusted by specialised intrinsically photosensitive retinal ganglion cells (ipRGCs), which express the photopigment melanopsin and respond most strongly to slow changes in short-wavelength light (around 480 nm), which is most abundant during the middle of the day. Other retinal photoreceptors also contribute to circadian photoreception. Rods and cones provide input to ipRGCs, which integrate light signals before they are transmitted centrally. Rods are generally involved in dim-light detection and have a spectral sensitivity that peaks at approximately 498 nm. Cones operate at higher light intensities and contribute to the detection of fluctuating and intermittent light exposure over shorter time courses. Human cones comprise multiple classes with distinct spectral sensitivities: short-wavelength (S) cones peak around 420–440 nm, medium-wavelength (M) cones around 530 nm, and long-wavelength (L) cones around 560 nm. Through these sensitivities, cones encode spectral composition, and rods and cones together may help encode the characteristic spectral changes that occur at twilight, when the relative proportions of short and long wavelengths shift as the solar angle changes. Such spectral information could provide a cue for time of day and may contribute to circadian entrainment under naturalistic lighting conditions. However, the interactions among rods, cones, and ipRGCs are complex, and their functional correspondence to circadian physiology and behaviour is not fully characterised, particularly in humans (Foster, Hughes, and Peirson, 2020). Signals from the retina are transmitted along the retinohypothalamic tract to the SCN. Light exposure alters SCN activity, producing shifts in circadian phase that are subsequently transmitted to peripheral clocks throughout the body, which regulate daily rhythms of physiology and behaviour, including the timing of melatonin secretion prior to sleep. The direction and magnitude of these shifts depend on the circadian phase at which light is received.
+</div>
+
+## Bayesian Clock Model 
+Much of the organisation in sensory processing appears to arise from mechanisms that filter out noise to enhance the reliability of information, allowing the organism to interpret environmental cues more accurately. Prior expectations about the statistical regularities of the environment may help stabilise perception and reduce the influence of noise. For instance, colour vision can improve perception by increasing the contrast between an object and its surroundings. Because different surfaces reflect different wavelengths, comparing signals across wavelengths helps distinguish objects from background variability, improving the signal-to-noise ratio. Prior expectations about object colour may further support object detection by guiding the interpretation of noisy sensory input (Hansen et al., 2006; Knill & Richards, 1996). In this way, perception may be understood as an inferential process in which the brain estimates the most probable interpretation of sensory input rather than directly reading out the physical properties of the world (Gregory, 1968; Helmholtz, 1925). Bayesian inference offers a formal method for describing how the brain may update internal estimates by combining prior knowledge (the prior) with incoming sensory evidence (the likelihood) to estimate the posterior, the most probable state of the world (Ernst, 2006; Knill & Pouget, 2004). The relative influence of the prior and likelihood depends on their respective uncertainties, with more reliable information exerting greater weight on the updated estimate (Speekenbrink & Shanks, 2010). Typically, uncertainty is represented as a probability distribution, where the spread reflects the degree of uncertainty: broader distributions indicate greater uncertainty, whereas narrower distributions indicate greater confidence (Friston, 2009; Knill & Pouget, 2004). These principles may be used to describe photoentrainment. To generate predictions about environmental time cues, the clock may maintain statistical representations of the light environment derived from past exposure. These representations encode regularities in the timing, intensity, and spectral composition of natural illumination across the day–night cycle, allowing the system to form expectations about the probability of encountering light at different circadian phases. Incoming sensory signals are evaluated relative to these expectations, such that deviations from predicted light levels provide information that can be used to update estimates of circadian phase. Because natural illumination varies across days and seasons, these expectations are represented as probability distributions rather than single values.
+
+The process is illustrated in Figure 2 and described formally in the next section. The clock begins with a prior belief about its current phase (Step 1), which is propagated forward in time in the absence of input (Step 2), leading to increasing uncertainty. When light is observed, the clock evaluates how likely that observation is at each possible phase (Step 3), generating a likelihood function over circadian phase. This likelihood is then combined with the prior to produce a posterior distribution (Step 4), which represents the updated estimate of time. Importantly, this update does not identify a single most likely phase. Instead, the clock maintains a distribution over possible phases, and light reshapes this distribution by increasing the probability of some phases and decreasing others. The resulting phase shift reflects the overall movement of this distribution, rather than the selection of a single time point. Consequently, the size and direction of the phase shift depend on both the observed light signal and the prior belief about the current phase. In simple terms, this means that the clock does not “choose” one exact time of day when it encounters light. Instead, it adjusts its belief across a range of possible times. For example, if a bright light is observed, the clock may increase the probability that it is daytime across several neighbouring phases, rather than selecting a single exact time. The resulting phase shift reflects how much this overall belief has shifted and will differ depending on where the clock initially “thought” it was in the circadian cycle.
+
+```{r, echo=FALSE}
+
+# Define circular grid
+N <- 24  # Number of points to represent circadian hours
+hours <- 0:(N - 1)  # Discrete hours of the day (0-23)
+phi <- 2 * pi * hours / N  # Convert hours to radians for circular representation
+
+# Common von Mises parameters
+mu_hour <- 0  # Mean direction for initial belief (12 AM)
+mu_phi <- 2 * pi * mu_hour / N
+kappa <- 4    # Increase the sharpness (concentration parameter)
+
+# Define initial belief state
+belief_t0 <- dvonmises(circular(phi), mu = mu_phi, kappa = kappa)
+belief_t0 <- belief_t0 / sum(belief_t0)  # Normalize the prior belief
+
+# Prediction function (Propagate Belief)
+predict_belief <- function(prior_belief, phi_grid, kappa_transition, delta_phi) {
+  N <- length(phi_grid)
+  predicted <- numeric(N)
+  for (i in 1:N) {
+    mu_shifted <- (phi_grid[i] + delta_phi) %% (2 * pi)
+    kernel <- dvonmises(circular(phi_grid), mu = mu_shifted, kappa = kappa_transition)
+    predicted <- predicted + prior_belief[i] * kernel
+  }
+  predicted / sum(predicted)  # Normalize the predicted belief
+}
+
+# Likelihood function
+compute_likelihood <- function(phi, light_mu_phi, kappa) {
+  likelihood <- dvonmises(circular(phi), mu = light_mu_phi, kappa = kappa)
+  likelihood / sum(likelihood)  # Normalize the likelihood
+}
+
+# Belief propagation parameters
+kappa_transition <- 8  # Increased transition concentration for tighter focus
+delta_phi <- 2 * pi / N  # Step size for propagation (1 hour forward)
+
+# Propagate belief forward (Prediction Step)
+belief_pred <- predict_belief(belief_t0, phi, kappa_transition, delta_phi)
+
+# Set likelihood to peak at midday
+light_mu_hour <- 12  # 12 PM
+light_mu_phi <- 2 * pi * light_mu_hour / N
+likelihood_kappa <- 20  # Higher concentration for likelihood
+likelihood <- compute_likelihood(phi, light_mu_phi, likelihood_kappa)
+
+# Update posterior belief
+posterior_belief <- belief_pred * likelihood  # Combine prior belief and likelihood
+posterior_belief <- posterior_belief / sum(posterior_belief)  # Normalize the posterior
+
+# Updated data frames for plotting
+df_prior <- data.frame(phi = phi, belief = belief_t0, hour = hours)
+df_prediction <- data.frame(phi = phi, belief = belief_pred, hour = hours)
+df_likelihood <- data.frame(phi = phi, belief = likelihood, hour = hours)
+df_posterior <- data.frame(phi = phi, belief = posterior_belief, hour = hours)
+
+# Define a common theme for uniform styling
+common_theme <- theme_minimal(base_size = 16) +
+  theme(
+    axis.text.x = element_text(size = 10, face = "bold"),
+    axis.text.y = element_blank(),
+    panel.grid.major = element_blank(),
+    panel.grid.minor = element_blank()
+  )
+
+# Add hour labels instead of radians for all plots
+add_hour_labels <- function(p) {
+  p + scale_x_continuous(
+    breaks = phi,  # Keep the breaks consistent with radians
+    labels = as.character(hours)  # Show hours (0-23) as labels
+  ) +
+    common_theme
+}
+
+# Plot initial belief (Midnight)
+p1 <- ggplot(df_prior, aes(x = phi, y = belief)) +
+  geom_bar(stat = "identity", fill = "blue", alpha = 0.7) +
+  coord_polar(start = 0) +
+  labs(
+    title = "Initial Belief (Midnight)",
+    x = "Hour of Day",
+    y = "Probability Density"
+  )
+p1 <- add_hour_labels(p1)
+
+# Plot belief propagation
+p2 <- ggplot(df_prediction, aes(x = phi, y = belief)) +
+  geom_bar(stat = "identity", fill = "orange", alpha = 0.7) +
+  coord_polar(start = 0) +
+  labs(
+    title = "Belief Propagation",
+    x = "Hour of Day",
+    y = "Probability Density"
+  )
+p2 <- add_hour_labels(p2)
+
+# Plot likelihood (Midday)
+p3 <- ggplot(df_likelihood, aes(x = phi, y = belief)) +
+  geom_bar(stat = "identity", fill = "purple", alpha = 0.7) +
+  coord_polar(start = 0) +
+  labs(
+    title = "Likelihood (Midday)",
+    x = "Hour of Day",
+    y = "Probability Density"
+  )
+p3 <- add_hour_labels(p3)
+
+# Plot posterior belief
+p4 <- ggplot(df_posterior, aes(x = phi, y = belief)) +
+  geom_bar(stat = "identity", fill = "green", alpha = 0.7) +
+  coord_polar(start = 0) +
+  labs(
+    title = "Posterior Belief",
+    x = "Hour of Day",
+    y = "Probability Density"
+  )
+p4 <- add_hour_labels(p4)
+
+# Combine plots into a 2x2 grid
+grid.arrange(p1, p2, p3, p4, ncol = 2)
+
+```
+<div style="text-align:center; padding-top:10px; font-size:0.75rem; border:1px solid #ccc; padding:5px; margin-top:5px;">
+<strong>Figure 2: Bayesian Clock Model.
+</strong> The Bayesian clock model provides a framework for understanding how the circadian central clock dynamically estimates and adjusts its internal representation of time. In this model, the central clock's estimate of time is represented on a circular grid divided into 24 evenly spaced points, each corresponding to one hour of the day. The process begins with the internal clock's prior belief about the current time (Step 1, top left panel), which is distributed across the points on the grid. Initially, the belief is centered around the most probable time, in this figure midnight, with the confidence gradually decreasing for times further away. This distribution of probabilities reflects the clock’s uncertainty about its phase in relation to the astronomical day. As time progresses, the clock propagates its belief forward to account for the natural advancement of the circadian cycle in the absence of external cues (Step 2, top right panel). This prediction step reflects the passage of time, shifting the belief distribution along the circular grid. However, because the clock’s internal timekeeping is not perfectly precise, uncertainty accumulates as time goes on. The belief distribution becomes broader, indicating increasing imprecision in the clock's internal estimate during periods when no light or environmental information is available, such as during sleep. When the clock receives a light cue, it evaluates how well the observed environmental light matches the expected conditions associated with each potential phase of the day (Step 3, bottom left panel). The clock may assess several characteristics of light, including its intensity, spectral composition, rate of change, and the direction of change (e.g., whether brightness is increasing, as at dawn, or decreasing, as at dusk). Based on these observations, the model calculates how consistent the observed light conditions are with each of the possible time points on the grid, assigning higher likelihoods to phases that better match the current light conditions. In this case, the phase with highest likelihood is 6am and has a narrower distribution than the prior, indicating that the clock's internal estimate was incorrect, and thus requires phase adjustment.  Finally, the clock integrates the information from its internal prediction and the observed light cues to refine its estimate of the current time (Step 4, bottom right). This update step combines the prior belief with the likelihood derived from the light input, dynamically weighting the relative influence of the internal prediction and external observation based on their respective uncertainties. . Stronger and more surprising light cues result in a greater adjustment of the clock’s internal estimation, while weaker or expected cues allow the prior belief to dominate. The result of this process is a posterior belief that represents the clock’s updated and refined determination of the current time. This posterior belief then becomes the new prior for subsequent cycles as the clock continuously adapts over time.
+
+</div>
+
+
+## Bayesian Clock Model formal description
+
+THIS COULD PROBALLY GO IN THE APPENDIX BUT KEPT HERE FOR NOW WILL DEPEND ON THE JOURNAL 
+**Time Grid on the Circular Clock**
+
+**Circular Clock Grid**
+
+- The day is divided into $N = 24$ evenly spaced points on a circle, each representing one hour of the 24-hour cycle.
+- These points, expressed in radians, are:
+
+  $$
+  \phi_i = \frac{2\pi i}{N}, \quad i = 0, 1, \dots, N-1
+  $$
+
+- Each $\phi_i$ corresponds to a discrete phase value in radians.
+
+**Prior Distribution (Initial Belief)**
+
+- At an arbitrary reference time $t = 0$, the SCN maintains a probabilistic belief over the circadian phase (external time).
+- This belief is represented on the circular grid and is centered at 6 AM.
+- The belief is modeled as a von Mises distribution:
+
+  $$
+  p_{t=0}(\phi_i) = \text{vonMises}(\phi_i; \mu_0, \kappa_0)
+  $$
+
+- Where:
+  - $\phi_i$: $i$-th phase on the circular grid in radians $(i = 0, 1, \dots, N - 1)$
+  - $\mu_0$: Mean direction of the belief distribution (6 AM in this example)
+  - $\kappa_0$: Concentration parameter, controlling sharpness of the distribution
+
+- For $t > 0$, the prior belief at time $t$, denoted $p_t(\phi_i)$, is inherited from the posterior belief computed at the previous time step ($t-1$):
+
+  $$
+  p_t(\phi_i) = p_{t-1}(\phi_i)
+  $$
+
+- This distribution serves as the starting condition for the recursive prediction–update scheme.
+
+**Prediction Step (Belief Propagation)**
+
+- The Prediction Step propagates the SCN's prior belief forward in time, introducing uncertainty through imprecise internal timekeeping.
+- The predicted belief for all grid points $\phi_i$ is computed as:
+
+  $$
+  \hat{p}_{t+1}(\phi_i) =
+  \sum_{\phi'} p_t(\phi') \cdot \text{vonMises}(\phi_i; \phi' + \Delta\phi, \kappa_{\text{transition}})
+  $$
+
+- Where:
+  - $p_t(\phi')$: Prior belief at point $\phi'$
+  - $\text{vonMises}(\phi_i; \phi' + \Delta\phi, \kappa_{\text{transition}})$: Probability of transitioning from $\phi'$ to $\phi_i$, given clock uncertainty
+  - $\Delta\phi = \frac{2\pi}{24}$: Phase shift corresponding to one hour
+  - $\kappa_{\text{transition}}$: Concentration parameter representing uncertainty during transition
+
+**Likelihood via the Covariance Matrix**
+
+- The likelihood function incorporates a covariance matrix $\boldsymbol{\Sigma}$, which represents the variability and relationships between observed light parameters (e.g., intensity, spectral composition, rate of change, direction of change).
+- The covariance matrix is symmetric and positive semi-definite:
+
+  $$
+  \boldsymbol{\Sigma} =
+  \begin{bmatrix}
+  \sigma^2_{\text{intensity}} & \text{Cov}(\text{intensity, spectral}) & \text{Cov}(\text{intensity, rate}) & \text{Cov}(\text{intensity, direction}) \\
+  \text{Cov}(\text{spectral, intensity}) & \sigma^2_{\text{spectral}} & \text{Cov}(\text{spectral, rate}) & \text{Cov}(\text{spectral, direction}) \\
+  \text{Cov}(\text{rate, intensity}) & \text{Cov}(\text{rate, spectral}) & \sigma^2_{\text{rate}} & \text{Cov}(\text{rate, direction}) \\
+  \text{Cov}(\text{direction, intensity}) & \text{Cov}(\text{direction, spectral}) & \text{Cov}(\text{direction, rate}) & \sigma^2_{\text{direction}}
+  \end{bmatrix}
+  $$
+
+- Where:
+  - $\sigma^2_{\text{intensity}}, \sigma^2_{\text{spectral}}, \sigma^2_{\text{rate}}, \sigma^2_{\text{direction}}$: Variances of the respective light parameters
+  - $\text{Cov}(\cdot, \cdot)$: Covariances between pairs of parameters
+
+**Update Step (Posterior Belief)**
+
+- The Update Step refines the SCN's belief using light input.
+- All grid points are updated based on the predicted belief $\hat{p}_t(\phi_i)$ and the likelihood $L(\phi_i)$.
+
+$$
+p_t(\phi_i) =
+\frac{\hat{p}_t(\phi_i) \cdot L(\phi_i \mid \mathbf{x})}{\sum_i \hat{p}_t(\phi_i) \cdot L(\phi_i \mid \mathbf{x})}
+$$
+
+- Where:
+  - $\hat{p}_t(\phi_i)$: Predicted belief from the Prediction Step
+  - $L(\phi_i \mid \mathbf{x})$: Likelihood of the observed light parameters $\mathbf{x}$, given phase $\phi_i$
+  - $\sum_i \hat{p}_t(\phi_i) \cdot L(\phi_i \mid \mathbf{x})$: Normalization constant ensuring the posterior sums to 1
+
+**Recursive Priors**
+
+- The posterior belief $p_t(\phi_i)$ at iteration $t$ becomes the prior belief for the next step:
+
+  $$
+  p_{t+1}(\phi_i) = p_t(\phi_i)
+  $$
+
+**Recursive Scheme: Summary**
+
+1. **Prediction**
+
+   $$
+   \hat{p}_{t+1}(\phi_i) =
+   \sum_{\phi'} p_t(\phi') \cdot \text{vonMises}(\phi_i; \phi' + \Delta\phi, \kappa_{\text{transition}})
+   $$
+
+2. **Update**
+
+   $$
+   p_t(\phi_i) =
+   \frac{\hat{p}_t(\phi_i) \cdot L(\phi_i \mid \mathbf{x})}{\sum_i \hat{p}_t(\phi_i) \cdot L(\phi_i \mid \mathbf{x})}
+   $$
+
+3. **Posterior Becomes Prior**
+
+   $$
+   p_{t+1}(\phi_i) = p_t(\phi_i)
+   $$
+
+- This process allows the SCN to dynamically adapt and maintain an evolving probabilistic belief over circadian phase, balancing internal predictions with external sensory information.
+
+### A Bayesian Description of the Phase Response Curve
+The circadian clock’s response to light depends on the time of day, a relationship captured by the shape of the phase response curve (PRC; Pittendrigh 1960; Daan and Pittendrigh 1976). In our Bayesian clock model, the shape of the PRC emerges from the integration of the prior and likelihood during the update step, which determines how strongly light influences the clock’s belief about time. When light is observed, the clock compares its predicted belief, based on uncertainty about its internal phase, with the likelihood, which reflects the probability that the observed light conditions correspond to each possible phase. The difference between them, the prediction error, determines the size of the phase shift, the larger the error the larger the shift. 
+
+```{r, echo=FALSE}
+knitr::include_graphics("PRCSS.png")
+```
+<div style="text-align:center; padding-top:10px; font-size:0.75rem; border:1px solid #ccc; padding:5px; margin-top:5px;">
+<strong>Figure 2: Phase Response Curve to LIght.
+</strong> The response of the central clock to light can be described by the phase response curve,  depending on how the clock behaves under different combinations of internal state, which is influenced by light history, and the physical properties of light in the light environment.  on subjective, circadian time (CT). Light in the subjective morning advances the clock, light in the evening delays it, and light in the middle of the subjective day is often described as having little or no effect. The magnitude of the phase shift, how much it advances or delays, is relative to circadian time; the largest phase shifts are closest to subjective midnight and diminish close to midday. This relationship is typically represented by the phase response curve (PRC). In a PRC, the x-axis represents circadian time (CT), and the y-axis represents the magnitude of the phase shift. A value of zero on the y-axis corresponds to no phase advance or delay, while positive values indicate phase advances and negative values indicate phase delays. Light exposure during the early circadian night typically produces phase delays, whereas light exposure during the late circadian night or early circadian morning produces phase advances. During the circadian day, light generally produces little or no phase shift, creating a region of relative insensitivity often referred to as the “dead zone.” The PRC provides a framework for understanding how environmental light synchronises the internal clock to the 24-hour day and helps explain entrainment, jet lag, and the timing of light-based interventions. The precise shape and amplitude of the PRC may vary across individuals and depend on factors including prior light history, circadian amplitude, and retinal function.
+</div>
+
+To illustrate how the probability of encountering a particular light intensity depends on the mean and variance of environmental light at different times of the day, we calculated the group averaged photopic illuminance across the 24-hour day measured for one week in 59 UK human adults using a wrist-worn spectrometer, with data taken from Didikoglu et al. (2023) and can be seen in figure 3, light is brighter during the day but also has greater variance than at night. Furthermore, we can calculate the probability of encountering a light intensity of 5000 lux at midnight and mid day (figure 4). 5000 lux was chosen because bright light in this range has been shown to elicit reliable phase delays and advances, depending on circadian phase, in humans (Khalsa et al., 2003). The data was log transformed to accommodate the highly skewed distribution of light levels in everyday environments, which span several orders of magnitude from near darkness at night to bright outdoor daylight. At midday, the fitted distribution has a mean of 2.32 and a standard deviation of 1.02 in log₁₀(lux) space. When converted back into physical units, this corresponds to light levels between approximately 20 lux and 2,175 lux (±1 standard deviation from the mean). In this dataset, daytime light exposure extends to much higher intensities, with the 99th percentile reaching approximately 58,000 lux and maximum observed values exceeding 145,000 lux. The high variance at midday is consistent with the natural fluctuations of outdoor daylight, possibly from cloud cover or moving from indoor dim light to outdoor bright light environments. In the plot, the dashed vertical line marks 5000 lux (log₁₀ ≈ 3.7), which lies within the plausible range of daytime illumination. The probability density at this value under the midday distribution is approximately 0.156, indicating that light levels of this magnitude are not unusual during the day. In contrast, the midnight distribution is centred at a mean of 1.00 in log₁₀(lux), corresponding to approximately 10 lux, with a standard deviation of 0.83. This corresponds to a typical range of approximately 1.47 to 68.2 lux (±1 standard deviation), reflecting consistent exposure to low light levels at night. Nocturnal light exposure is far less variable, with the majority of measurements occurring at or near the sensor floor and the upper tail rarely exceeding a few hundred lux. Under this distribution, 5000 lux lies far into the extreme right tail, well separated from the mean. The corresponding probability density at 5000 lux is approximately 0.00252, indicating that such a light level is very unlikely to occur at midnight. Comparing the two distributions, a light level of 5000 lux is approximately 62 times more likely under the midday model than under the midnight model. This difference reflects both the higher central tendency and the broader range of plausible light intensities during the day compared to the tightly constrained nocturnal light environment, illustrating how the relative position of a given light level within each probability distribution determines its likelihood, providing a probabilistic basis for distinguishing day from night based on observed illuminance. With this logic in mind, it is possible to estimate PRC like relationships for 500 lux at each hour of the circadian phase.
+
+
+
+```{r, echo=FALSE}
+# Load light data taken from Lucas et al, using real world light recordings using a wrist worn acticigraph.
+
+light <- read_csv("light_exposure.csv", show_col_types = FALSE)
+if ("datatime" %in% names(light) && !"datetime" %in% names(light)) {
+  light <- light %>% rename(datetime = datatime)
+}
+
+L_min <- 0.1  # sensor floor
+
+light <- light %>%
+  mutate(
+    datetime    = ymd_hms(datetime),
+    hour        = hour(datetime),
+    PhotopicLux = as.numeric(PhotopicLux),
+    is_floor    = is.finite(PhotopicLux) & (PhotopicLux <= L_min),
+    logLux      = log10(PhotopicLux + 0.1)
+  )
+
+# Fit Gaussians in log space using ONLY above-floor samples
+stats <- light %>%
+  filter(hour %in% c(0, 12)) %>%
+  group_by(hour) %>%
+  summarise(
+    mean_log = mean(logLux[!is_floor], na.rm = TRUE),
+    sd_log   = sd(logLux[!is_floor],   na.rm = TRUE),
+    n_above  = sum(!is_floor & is.finite(logLux)),
+    p_floor  = mean(is_floor, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  mutate(label = ifelse(hour == 0, "Midnight (00:00)", "Midday (12:00)")) %>%
+  filter(is.finite(mean_log), is.finite(sd_log), sd_log > 0, n_above > 1)
+
+# Optional: if midnight ends up with too few above-floor points, you can relax this
+# by adding a fallback sd/mean, but I’ve left it strict since you asked "not with the 0.1".
+
+L_low <- 4000; L_high <- 6000; L0 <- 5000
+x_low  <- log10(L_low)
+x_high <- log10(L_high)
+x0     <- log10(L0)
+
+curve_data <- stats %>%
+  rowwise() %>%
+  do({
+    mu <- .$mean_log
+    s  <- .$sd_log
+    xs <- seq(mu - 5*s, mu + 5*s, length.out = 800)
+    data.frame(label = .$label, x = xs, y = dnorm(xs, mu, s))
+  }) %>%
+  ungroup()
+
+shade_data <- curve_data %>% filter(x >= x_low, x <= x_high)
+
+p <- ggplot(curve_data, aes(x = x, y = y)) +
+  geom_area(data = shade_data, alpha = 0.35) +
+  geom_line(linewidth = 1.1) +
+  geom_vline(xintercept = x0, linetype = "dashed", linewidth = 0.9) +
+  facet_wrap(~ label, ncol = 1, scales = "free_y") +
+  scale_x_continuous(
+    name = "Photopic illuminance (lux, log10 scale)",
+    breaks = log10(c(0.1,1,10,100,1000,10000,100000)),
+    labels = c("0.1","1","10","100","1k","10k","100k")
+  ) +
+  labs(
+    title = "Probability mass near 5000 lux at midnight vs midday",
+    subtitle = paste0(
+      "Gaussian fit uses samples > ", L_min, " lux only. ",
+      "Shaded area = P(", L_low, "-", L_high, " lux). Dashed line = 5000 lux."
+    ),
+    y = "Density"
+  ) +
+  theme_minimal(base_size = 14)
+
+print(p)
+
+```
+<div style="text-align:center; padding-top:10px; font-size:0.75rem; border:1px solid #ccc; padding:5px; margin-top:5px;">
+<strong>Figure X: Modelled probability distributions of log photopic light exposure of 5000 lux at midnight and midday.
+</strong>  Probability density functions show Gaussian fits to log-transformed photopic illuminance at midnight (00:00) and midday (12:00), with parameters estimated separately for each hour. The x-axis shows photopic illuminance on a log₁₀(lux) scale, and the y-axis shows probability density. At midday, the fitted distribution has a mean of 2.32 log₁₀(lux) with a standard deviation of 1.02 log units, corresponding to a typical range of approximately 20 to 2,175 lux (±1 SD), although empirical daytime exposures extend much higher, reaching approximately 58,000 lux at the 99th percentile and >145,000 lux at maximum. At midnight, the fitted distribution has a mean of 1.00 log₁₀(lux) with a standard deviation of 0.83 log units, corresponding to a typical range of approximately 1.5 to 68 lux (±1 SD), with most observations occurring at low light levels. A vertical dashed line indicates an example light level (5000 lux; log₁₀ ≈ 3.7), which lies within the daytime range but falls in the extreme upper tail of the nocturnal distribution.
+</div>
+
+**Phase response curve for 5000 lux**
+The phase response curve (PRC) describes how the circadian clock responds to light pulses applied at different internal phases. In this simulation (figure 5), light pulses of 5000 lux were applied at each internal hour, and the resulting phase shifts were calculated using the model’s update step. For each internal hour, a fixed circular prior belief over circadian phase was updated using a likelihood based on the observed hourly mean and variance of log-transformed photopic illuminance. In simple terms, the model compares the clock’s current estimate of time with how likely that light level would normally be at different times of day, and then shifts the estimate toward the times at which that light level would be expected. In the model, the direction of the phase shift is determined by the relative position of the posterior mean compared with the prior mean. If the likelihood places greater probability on phases later than the prior estimate, the posterior mean shifts forward, producing a phase advance; if probability mass is concentrated at earlier phases, the posterior mean shifts backward, producing a phase delay. Because high light levels are less likely during the biological night under this likelihood model, exposure to 5000 lux at these times produces larger prediction errors and larger phase shifts. The resulting PRC shows small phase shifts during the day and larger advances and delays during the night and early morning. The magnitude of phase shifts predicted by the model varied systematically across circadian phase. For a light exposure of 5000 lux, the largest phase advance was approximately 5.8 hours, occurring at approximately 03:00, while the largest phase delay was approximately 3.8 hours, occurring at approximately 02:00. Across the full cycle, phase shifts ranged from approximately −3.8 to +5.8 hours, giving a peak-to-peak amplitude of roughly 9.6 hours. Phase advances were observed across 11 circadian hours, with a mean advance of approximately 2.5 hours, whereas phase delays occurred across 13 circadian hours, with a mean delay of approximately 2.0 hours in magnitude. Larger phase shifts were concentrated during the biological night and early morning, whereas responses during the daytime were smaller, typically less than one hour. This pattern is consistent with the structure of the likelihood function derived from the empirical light distributions. High-intensity light is relatively unlikely during night-time hours, so exposures of this magnitude generate larger prediction errors and correspondingly larger updates to phase estimates. During the daytime, similar light levels fall closer to the expected range of environmental illumination and therefore produce smaller adjustments. This simulation is in broad agreement with experimentally measured human phase response curves to bright light that have reported phase delays of approximately 2–4 h and advances of approximately 1–3 h for single-day light exposures, with larger cumulative shifts of up to ~4–7 h reported in protocols involving longer or repeated exposures (Khalsa et al., 2003; St Hilaire et al., 2012; Minors et al., 1991).
+
+
+```{r, echo=FALSE}
+# Load required libraries
+library(readr)
+library(dplyr)
+library(lubridate)
+library(ggplot2)
+library(circular)
+library(splines)  # For spline interpolation
+
+# Load and preprocess light data
+light <- read_csv("light_exposure.csv", show_col_types = FALSE)
+
+if ("datatime" %in% names(light) && !"datetime" %in% names(light)) {
+  light <- light %>% rename(datetime = datatime)
+}
+
+light <- light %>%
+  mutate(
+    datetime = ymd_hms(datetime),
+    hour     = hour(datetime),
+    PhotopicLux = as.numeric(PhotopicLux),
+    logLux   = log10(PhotopicLux + 0.1)  # Avoid log(0)
+  )
+
+# Compute hourly mean and SD of light in log space
+hourly <- light %>%
+  group_by(hour) %>%
+  summarise(
+    mean_log = mean(logLux, na.rm = TRUE),
+    sd_log   = sd(logLux, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+# Function to calculate light likelihood with safeguards
+calculate_light_likelihood <- function(hourly_stats, observed = log10(5000)) {
+  sapply(0:23, function(current_hour) {
+    mean_log <- hourly_stats %>% filter(hour == current_hour) %>% pull(mean_log) %>% first()
+    sd_log <- hourly_stats %>% filter(hour == current_hour) %>% pull(sd_log) %>% first()
+    if (is.na(mean_log) || is.na(sd_log) || sd_log <= 0) {
+      return(1e-10)  # Assign a very small fallback probability for invalid values
+    }
+    dnorm(observed, mean = mean_log, sd = sd_log)
+  })
+}
+
+# Simulate Phase Response Curve with Bayesian updates based on real light data
+N <- 24
+phi <- seq(0, 2 * pi, length.out = N)
+phi <- circular(phi, type = "angles", units = "radians", modulo = "asis", rotation = "counter")
+kappa_prior <- 6  # Concentration parameter
+observed_light <- log10(5000)  # Light intensity (5000 lux) logged
+
+results <- data.frame()
+
+for (internal_hour in 0:(N - 1)) {
+  # Step 1: Define prior belief centered at the internal hour
+  mu_phi <- 2 * pi * internal_hour / N
+  prior_belief <- dvonmises(phi, mu = mu_phi, kappa = kappa_prior)
+  prior_belief <- prior_belief / sum(prior_belief)  # Normalize
+  
+  # Step 2: Calculate likelihood for the observed light
+  likelihoods <- calculate_light_likelihood(hourly, observed_light)
+  likelihoods <- likelihoods / sum(likelihoods)  # Normalize likelihoods
+  
+  # Step 3: Compute posterior belief by updating prior with likelihood
+  posterior_belief <- prior_belief * likelihoods
+  posterior_belief <- posterior_belief / sum(posterior_belief)  # Normalize
+  
+  # Step 4: Compute phase shift by comparing circular means
+  mean_phi_prior <- atan2(sum(prior_belief * sin(phi)), sum(prior_belief * cos(phi)))
+  mean_phi_post <- atan2(sum(posterior_belief * sin(phi)), sum(posterior_belief * cos(phi)))
+  
+  prior_hour <- (mean_phi_prior %% (2 * pi)) * N / (2 * pi)
+  posterior_hour <- (mean_phi_post %% (2 * pi)) * N / (2 * pi)
+  phase_shift <- (posterior_hour - prior_hour + 12) %% 24 - 12  # Ensure shifts in [-12, 12]
+  
+  # Store results
+  results <- rbind(results, data.frame(internal_hour = internal_hour, phase_shift = phase_shift))
+}
+
+# Recenter results around midnight for better visualization
+results_shifted <- results %>%
+  mutate(internal_hour_shifted = (internal_hour + 12) %% 24 - 12)
+
+# Smooth the curve using splines for interpolation
+# Generate interpolated values for a smoother curve
+spline_fit <- as.data.frame(spline(results_shifted$internal_hour_shifted, results_shifted$phase_shift))
+
+# Plot the refined and smoothed Phase Response Curve
+ggplot() +
+  geom_line(data = spline_fit, aes(x = x, y = y), color = "darkblue", size = 1.5) +  # Smoothed spline curve
+  geom_point(data = results_shifted, aes(x = internal_hour_shifted, y = phase_shift), color = "black", size = 2) +
+  geom_hline(yintercept = 0, linetype = "dashed") +
+  scale_x_continuous(
+    breaks = seq(-12, 12, 1),  # Show every hour
+    labels = function(x) ifelse(x < 0, paste0(x + 24, "h"), paste0(x, "h"))  # Recenter labels
+  ) +
+  labs(
+    title = "Smoothed Phase Response Curve (Midnight Centered)",
+    subtitle = "Observed light intensity: 5000 Lux",
+    x = "Internal Hour (Midnight Center)",
+    y = "Phase Shift (Hours)"
+  ) +
+  theme_minimal(base_size = 14)
+```
+<div style="text-align:center; padding-top:10px; font-size:0.75rem; border:1px solid #ccc; padding:5px; margin-top:5px;">
+<strong>Figure X: Phase resoonse curve for 5000 lux
+</strong>This figure shows phase response curves (PRCs) generated by the Bayesian observer model across multiple light intensities (1, 10, 100, 1,000, and 10,000 lux). The x-axis represents internal circadian time, with midnight at 0 hours, and the y-axis shows phase shifts in hours, where 0 corresponds to no phase shift. Each curve represents the predicted response to light exposure at a given intensity. For each intensity and internal hour, phase shifts were computed by combining a fixed prior belief with a likelihood derived from the hourly mean and variance of log-transformed photopic illuminance. Higher light intensities are less probable during nighttime hours under the likelihood model, leading to larger prediction errors and consequently larger phase shifts when such light is encountered. The figure shows minimal phase shifts at very low intensities, larger advances and delays at moderate intensities, and partial saturation at higher intensities. Across intensities, the typical shape of the PRC arises from the model’s Bayesian update, reflecting how internal clock confidence and time-varying light uncertainty jointly determine phase adjustment.
+</div>
+
+
+**PRC for different amplitudes of light**
+
+The magnitude of light also influences the shape of the PRC. To describe this relationship using the Bayesian clock model of the circadian clock, likelihood functions were constructed for light levels of 1, 10, 100, 1,000, and 10,000 lux. These likelihoods described the probability of observing each light intensity at each hour of the day and were estimated from real-world photopic light exposure data by calculating the hourly mean and standard deviation of log-transformed illuminance values. Light exposure at each intensity was then applied at each hour of the day, and the resulting phase shifts predicted by the model were used to generate a PRC for each intensity. At low intensities, phase shifts remained small across hours, consistent with limited effects of dim light on circadian timing. Higher intensities produced larger phase advances and delays during the night and early morning. Together, these results show how the model combines light intensity, time of exposure, and uncertainty to generate PRCs under realistic lighting conditions. Finally, PRCs were also generated using a fixed light intensity of 5000 lux while varying the strength of the prior, represented by the concentration parameter κ. Lower κ values correspond to weaker priors with greater uncertainty and lead to larger phase shifts, whereas higher κ values correspond to stronger priors with narrower distributions and smaller phase shifts. These results show how the balance between prior certainty and light input shapes the size of circadian phase adjustments, with weaker priors allowing more flexibility in response to environmental light cues.
+
+
+```{r, echo=FALSE}
+# Load required libraries
+library(readr)
+library(dplyr)
+library(lubridate)
+library(ggplot2)
+library(circular)
+library(splines)
+
+# Load and preprocess light data
+light <- read_csv("light_exposure.csv", show_col_types = FALSE)
+
+if ("datatime" %in% names(light) && !"datetime" %in% names(light)) {
+  light <- light %>% rename(datetime = datatime)
+}
+
+light <- light %>%
+  mutate(
+    datetime = ymd_hms(datetime),
+    hour     = hour(datetime),
+    PhotopicLux = as.numeric(PhotopicLux),
+    logLux   = log10(PhotopicLux + 0.1)  # Avoid log(0)
+  )
+
+# Compute hourly mean and SD of light in log space
+hourly <- light %>%
+  group_by(hour) %>%
+  summarise(
+    mean_log = mean(logLux, na.rm = TRUE),
+    sd_log   = sd(logLux, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+# Function to calculate light likelihood
+calculate_light_likelihood <- function(hourly_stats, observed) {
+  sapply(0:23, function(current_hour) {
+    mean_log <- hourly_stats %>% filter(hour == current_hour) %>% pull(mean_log) %>% first()
+    sd_log <- hourly_stats %>% filter(hour == current_hour) %>% pull(sd_log) %>% first()
+    if (is.na(mean_log) || is.na(sd_log) || sd_log <= 0) {
+      return(1e-10)  # Assign very small fallback probability for invalid values
+    }
+    dnorm(observed, mean = mean_log, sd = sd_log)
+  })
+}
+
+# Simulate Phase Response Curves for orders of magnitude light intensities
+lux_values <- c(1, 10, 100, 1000, 10000)  # Orders of magnitude lux values
+N <- 24
+phi <- seq(0, 2 * pi, length.out = N)
+phi <- circular(phi, type = "angles", units = "radians", modulo = "asis", rotation = "counter")
+kappa_prior <- 2  # Concentration parameter for prior belief
+
+results_all <- data.frame()
+
+# Loop over each light intensity to compute PRC
+for (lux in lux_values) {
+  observed_light <- log10(lux)  # Log-scaled light intensity
+  
+  results <- data.frame()
+  
+  for (internal_hour in 0:(N - 1)) {
+    # Step 1: Define prior belief centered at the internal hour
+    mu_phi <- 2 * pi * internal_hour / N
+    prior_belief <- dvonmises(phi, mu = mu_phi, kappa = kappa_prior)
+    prior_belief <- prior_belief / sum(prior_belief)  # Normalize
+    
+    # Step 2: Calculate likelihood for the observed light
+    likelihoods <- calculate_light_likelihood(hourly, observed_light)
+    likelihoods <- likelihoods / sum(likelihoods)  # Normalize likelihoods
+    
+    # Step 3: Compute posterior belief by updating prior with likelihood
+    posterior_belief <- prior_belief * likelihoods
+    posterior_belief <- posterior_belief / sum(posterior_belief)  # Normalize
+    
+    # Step 4: Compute phase shift by comparing circular means
+    mean_phi_prior <- atan2(sum(prior_belief * sin(phi)), sum(prior_belief * cos(phi)))
+    mean_phi_post <- atan2(sum(posterior_belief * sin(phi)), sum(posterior_belief * cos(phi)))
+    
+    prior_hour <- (mean_phi_prior %% (2 * pi)) * N / (2 * pi)
+    posterior_hour <- (mean_phi_post %% (2 * pi)) * N / (2 * pi)
+    phase_shift <- (posterior_hour - prior_hour + 12) %% 24 - 12  # Ensure shifts in [-12, 12]
+    
+    # Store results for this light intensity
+    results <- rbind(results, data.frame(
+      internal_hour = internal_hour,
+      phase_shift = phase_shift
+    ))
+  }
+  
+  # Add light intensity tag
+  results <- results %>%
+    mutate(light_intensity = paste0(format(lux, scientific = FALSE), " lux"))
+  
+  results_all <- rbind(results_all, results)
+}
+
+# Recenter results for better visualization
+results_all <- results_all %>%
+  mutate(internal_hour_shifted = (internal_hour + 12) %% 24 - 12)
+
+# Plot the Phase Response Curves for all light intensities
+ggplot(results_all, aes(x = internal_hour_shifted, y = phase_shift, color = factor(light_intensity))) +
+  geom_line(size = 1.2) +
+  geom_point(size = 2, alpha = 0.7) +
+  geom_hline(yintercept = 0, linetype = "dashed") +
+  scale_x_continuous(
+    breaks = seq(-12, 12, 1),
+    labels = function(x) ifelse(x < 0, paste0(x + 24, "h"), paste0(x, "h"))  # Recenter labels
+  ) +
+  labs(
+    title = "Phase Response Curves for Orders of Magnitude Light Intensities",
+    subtitle = "Light intensities: 1 lux to 10,000 lux (log10 scale)",
+    x = "Internal Hour (Midnight Center)",
+    y = "Phase Shift (Hours)",
+    color = "Light Intensity"
+  ) +
+  theme_minimal(base_size = 14) +
+  scale_color_brewer(palette = "Spectral")  # Choose a visually distinct color palette
+```
+
+<div style="text-align:center; padding-top:10px; font-size:0.75rem; border:1px solid #ccc; padding:5px; margin-top:5px;">
+<strong>Figure X: Modelled probability distributions of log photopic light exposure of 5000 lux at midnight and midday.
+</strong> This figure shows phase response curves (PRCs) generated by the Bayesian observer model across multiple light intensities (1, 10, 100, 1,000, and 10,000 lux). The x-axis represents internal circadian time (hours), centred on midnight, and the y-axis shows phase shift (hours), where zero indicates no change in phase. Phase shifts were computed by combining a fixed prior belief with a likelihood estimated from the hourly mean and variance of log-transformed photopic illuminance. Because the probability of encountering a given light intensity varies across circadian phase, phase shifts depend on how unexpected the stimulus is relative to the typical distribution of environmental light.
+</div>
+
+## individual differences in the probability of encountering light changes the shape of the Phace response curve
+IS THE LABOURING? Individual differences in light environment exposure changes the shape of the PRC
+
+Discussion about e-readers and how 31 looks might be bright in some people and dim in others
+
+
+## Species differences in light sensitivity as a Function of the Light Enviroment 
+A long-standing and unresolved question in circadian science is what explains variation in the light sensitivity of the circadian system between mammalian species. In order to explain this difference, an obvious place to start is variation in retinal structure. However, the relationship between retinal physiology and circadian light sensitivity across species remains inconclusive and can explain only part of the variation. For example, the retinal and neural pathways that mediate photoentrainment are broadly conserved between mice and humans, and action spectra indicate similar underlying photopigment mechanisms (Lucas et al., 2014; Foster et al., 2020). Despite this shared architecture, studies consistently show that mice exhibit reliable circadian responses to light levels that are approximately two orders of magnitude lower than those typically required in humans. Mice can entrain to dim light (~1 lux for short exposures), whereas humans generally require much brighter light, typically in the order of hundreds of lux (Foster et al., 2020; Chang et al., 2011). If the photoreceptive mechanisms and principal neural pathways are largely conserved, it is not immediately clear why the circadian system of the mouse responds so strongly to low illuminance while the human circadian system generally does not.
+
+In our model, variation in apparent light sensitivity between species need not reflect fundamental changes in phototransduction or circadian machinery. Instead, it can arise from the ecological niche of the animal, the light environments that species typically experience, together with adaptation to recent or current light exposure. Generally, perception is relative rather than absolute and is based on comparisons—brighter versus darker, longer versus shorter, larger versus smaller, or more versus less—rather than on the encoding of absolute physical values (Kuffler, 1953; Walsh, 2003; 2003).
+In support of this view, evidence from both humans and mice suggests that the circadian system may operate in a similar manner. However, rather than these adaptive processes unfolding across minutes and hours, as in other perceptual systems, evidence from circadian research suggests that the relative encoding of light may occur across many days and possibly longer timescales indicating encoding in ipRGC–SCN pathway rather than photoreceptor adaptation alone.. In humans, controlled laboratory studies show that exposure to different ambient light environments for periods ranging from several hours to a few days can change the responsiveness of the circadian system to a subsequent light stimulus. Participants exposed to brighter daytime lighting for one or more days show reduced melatonin suppression during a nocturnal light exposure compared with individuals previously maintained in very dim light. For example, melatonin suppression during a standard nocturnal light stimulus is stronger following pre-exposure to dim light (~0.5 lux) than following exposure to brighter ambient light (~200 lux), despite identical test lighting conditions (Hébert et al., 2002; Smith et al., 2004). Related experiments demonstrate that prior photic history over periods of one to several days also alters other circadian responses, including phase-shifting sensitivity (Chang et al., 2011). Comparable effects are observed in rodents. In mice, the magnitude of light-induced circadian phase shifts depends on recent lighting conditions, with prior darkness or dim environments increasing responsiveness to subsequent light, whereas exposure to brighter light environments reduces it. Experiments in which animals are maintained under different lighting conditions for several days show that the circadian clock responds more strongly to the same light stimulus following prolonged darkness than after exposure to brighter light–dark cycles (Refinetti, 2003; Glickman et al., 2012).
+These observations imply that the circadian system encodes light history and adjusts its gain accordingly, so that the same physical illuminance can produce different biological effects depending on prior conditions. This presents a challenge for experiments in which the light–dark cycle is held constant prior to the test phase. Such designs often assume that behaviour or physiology should occur prior to the regular stimulus in order to remove behavioural or environmental effects of the stimulus itself. However, if the circadian clock encodes light history, adaptation to a dim light environment prior to testing can alter the subsequent response of the clock.
+
+To illustrate this difference empirically, we analysed light exposure from a mouse housed under a ramped light–dark cycle with access to a dark nestbox, allowing the animal to self-modulate its light environment. This experimental paradigm was developed to study how behavioural sampling of light influences circadian entrainment under more naturalistic laboratory conditions (Steel et al 2024). Animals were housed in a cage containing a dark nestbox with an entrance atrium, allowing them to move freely between regions with different light levels: the rear nesting compartment, the atrium near the entrance, and the exposed main cage environment. Passive infrared sensors continuously recorded the animal’s location, enabling reconstruction of the light level experienced in each region of the cage. The lighting schedule incorporated gradual twilight transitions intended to approximate natural dawn and dusk. The cycle consisted of a 12-hour light phase at approximately 200 photopic lux, followed by a two-hour exponential ramp down to darkness, an eight-hour dark phase, and a two-hour ramp up into the subsequent light phase. 
+ Within the nestbox the mouse experienced different light levels depending on location. Illuminance in the rear nesting compartment remained below 0.1 lux,, the atrium near the entrance ranged from approximately 0.1–0.4 lux depending on distance from the opening. The exposed main cage followed the programmed lighting schedule, varying between 0 lux during the dark phase and approximately 200 lux during the daytime portion of the cycle.
+
+Mouse light exposure was analysed at one-minute resolution. For each minute the mouse’s location was classified as the main cage, atrium, or nest, and experienced illuminance was assigned accordingly. Circadian phase was defined relative to the activity rhythm, with daily activity onset used as the phase reference (CT12). Minutes were then binned into circadian hours, and the circadian period parameter τ was estimated from the activity time series over the analysed interval. Using the CT, it is possible to calculate the average light exposure for each hour of the circadian face for a mouse that is self-selecting the light environment. Across the analysed week the maximum experienced light intensity during the lights-on interval was 203.65 lux, with a 99th percentile of 200.71 lux, indicating that exposures rarely exceeded approximately 200 lux even when environmental illumination was available. During lights-on intervals the mouse experienced ≥100 lux in 6.46% of minutes, while the 80–120 lux range occurred in only 0.104% of minutes. During lights-off intervals the mouse never experienced ≥100 lux, with a maximum observed illuminance of 0.4 lux. Even during the lights-on period exposure was dominated by low-light regions within the cage: 88.43% of minutes were spent in the nest at approximately 0.1 lux, 1.05% in the atrium at approximately 0.4 lux, and only 10.51% of minutes involved exposure above 0.4 lux in the brighter main cage.
+
+These measurements illustrate that the effective light environment sampled by the mouse was heavily concentrated at extremely low illuminance levels, with only rare exposure to brighter light even when environmental lighting was present. Under such conditions, a light stimulus of approximately 100 lux lies far into the upper tail of the distribution of light normally experienced by the animal. In a circadian system that maintains an internal model shaped by this distribution, illumination of this magnitude would therefore represent an unusually bright signal about environmental time, producing a large prediction error and correspondingly strong phase adjustments. Taken together, these observations suggest that the apparent high light sensitivity of the mouse circadian system may arise because light levels that appear dim in absolute terms fall in the upper tail of the light distribution normally experienced by the animal.
+
+
+FIGURES TO COME
+
+
+## A Mechanism of Uncertainty?
+Until now the modelling sections have used a uniform prior meaning the clocks uncertainty about the time of day for each circadian phase was fixed but as we discussed earlier the clock is an actual fact flexible and its response to light depends on its own internal state
+The synchrony within the central circadian clock may serve as a physiological measure of uncertainty in the endogenous estimation  of the time of day. In the absence of a reliable light-dark cycle, neurons within the central circadian clock can become desynchronized. Under normal conditions, individual neurons within the clock maintain a coordinated rhythm, producing a stable and coherent circadian output. However, when external cues such as light are inconsistent or absent, intrinsic differences in the circadian periods of individual neurons lead to progressive desynchronization. This loss of synchrony weakens the overall rhythmicity of the clock and reduces its ability to maintain consistent timing across the circadian network (Daan & Pittendrigh, 1976; Nakamura et al., 2005; VanderLeest et al., 2009; Quintero, Kuhlman, & McMahon, 2003). As synchrony declines, temporal coordination within the system unravels, making downstream physiological processes less reliably aligned with the external environment (Mrosovsky, 1996; Watanabe et al., 2007).
+Evidence for this comes from Leise et al. (2020), who investigated the effects of chronic circadian disruption in mice. Male mice were exposed to a 20-hour light-dark cycle (LD10:10) for over a month, a schedule that typically prevents stable entrainment—while control mice remained under a standard 24-hour cycle (LD12:12). Locomotor activity and body temperature rhythms were measured in vivo, while PER2::LUC bioluminescence rhythms in the central clock and peripheral tissues were assessed ex vivo. The timing of tissue collection, whereby Mice were exposed to the bright light of the dissection laboratory, significantly influenced PER2::LUC phases, with notable phase shifts in white adipose tissue. Mice exposed to the LD10:10 schedule exhibited stronger phase resetting of the central clock in response to tissue collection compared to the more moderate shifts seen in LD12:12 controls. These findings suggest that prolonged exposure to an unreliable light schedule disrupts synchrony among central clock neurons, making the system more responsive to external light exposure. 
+From a Bayesian perspective, these results suggest that the central clock dynamically adjusts the weighting of internal and external cues based on their relative reliability. Under normal conditions, a synchronized neuronal network provides a stable internal estimate of time, allowing the clock to rely less on external inputs. However, when desynchrony increases internal uncertainty, the system places greater weight on external cues to refine its time estimate. The larger phase shifts observed in the LD10:10 mice reflect this adjustment: as internal reliability decreases, external stimuli, such as the timing of tissue collection, exert a stronger influence on the clock’s phase. This dynamic reweighting aligns with Bayesian inference, where predictions are continuously updated to maintain temporal alignment with the external environment. Finally, PRCs were also generated using a fixed light intensity of 5000 lux while varying the strength of the prior, represented by the concentration parameter κ. Lower κ values correspond to weaker priors with greater uncertainty and lead to larger phase shifts, whereas higher κ values correspond to stronger priors with narrower distributions and smaller phase shifts. These results show how the balance between prior certainty and light input shapes the size of circadian phase adjustments, with weaker priors allowing more flexibility in response to environmental light cues.
+
+```{r, echo=FALSE}
+# Load required libraries
+library(readr)
+library(dplyr)
+library(lubridate)
+library(ggplot2)
+library(circular)
+library(splines)  # For spline interpolation
+
+# Load and preprocess light data
+light <- read_csv("light_exposure.csv", show_col_types = FALSE)
+
+if ("datatime" %in% names(light) && !"datetime" %in% names(light)) {
+  light <- light %>% rename(datetime = datatime)
+}
+
+light <- light %>%
+  mutate(
+    datetime = ymd_hms(datetime),
+    hour     = hour(datetime),
+    PhotopicLux = as.numeric(PhotopicLux),
+    logLux   = log10(PhotopicLux + 0.1)  # Avoid log(0)
+  )
+
+# Compute hourly mean and SD of light in log space
+hourly <- light %>%
+  group_by(hour) %>%
+  summarise(
+    mean_log = mean(logLux, na.rm = TRUE),
+    sd_log   = sd(logLux, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+# Function to calculate light likelihood
+calculate_light_likelihood <- function(hourly_stats, observed) {
+  sapply(0:23, function(current_hour) {
+    mean_log <- hourly_stats %>% filter(hour == current_hour) %>% pull(mean_log) %>% first()
+    sd_log   <- hourly_stats %>% filter(hour == current_hour) %>% pull(sd_log) %>% first()
+    if (is.na(mean_log) || is.na(sd_log) || sd_log <= 0) {
+      return(1e-10)  # Assign very small fallback likelihood for invalid values
+    }
+    dnorm(observed, mean = mean_log, sd = sd_log)
+  })
+}
+
+# Simulate Phase Response Curves for fixed light intensity (5000 Lux) with varying prior strength
+lux_value <- log10(5000)  # Log-transformed light intensity
+N <- 24
+phi <- seq(0, 2 * pi, length.out = N)
+phi <- circular(phi, type = "angles", units = "radians", modulo = "asis", rotation = "counter")
+kappa_values <- c(1, 4, 8, 16)  # Prior strengths to simulate
+
+results_kappa <- data.frame()
+
+# Loop over each kappa_prior to compute PRC
+for (kappa_prior in kappa_values) {
+  results <- data.frame()
+  
+  for (internal_hour in 0:(N - 1)) {
+    # Step 1: Define prior belief centered at the internal hour
+    mu_phi <- 2 * pi * internal_hour / N
+    prior_belief <- dvonmises(phi, mu = mu_phi, kappa = kappa_prior)
+    prior_belief <- prior_belief / sum(prior_belief)  # Normalize
+    
+    # Step 2: Calculate likelihood for the observed light
+    likelihoods <- calculate_light_likelihood(hourly, lux_value)
+    likelihoods <- likelihoods / sum(likelihoods)  # Normalize likelihoods
+    
+    # Step 3: Compute posterior belief by updating prior with likelihood
+    posterior_belief <- prior_belief * likelihoods
+    posterior_belief <- posterior_belief / sum(posterior_belief)  # Normalize
+    
+    # Step 4: Compute phase shift by comparing circular means
+    mean_phi_prior <- atan2(sum(prior_belief * sin(phi)), sum(prior_belief * cos(phi)))
+    mean_phi_post <- atan2(sum(posterior_belief * sin(phi)), sum(posterior_belief * cos(phi)))
+    
+    prior_hour <- (mean_phi_prior %% (2 * pi)) * N / (2 * pi)
+    posterior_hour <- (mean_phi_post %% (2 * pi)) * N / (2 * pi)
+    phase_shift <- (posterior_hour - prior_hour + 12) %% 24 - 12  # Ensure shifts in [-12, 12]
+    
+    # Store results for this kappa_prior
+    results <- rbind(results, data.frame(
+      internal_hour = internal_hour,
+      phase_shift = phase_shift
+    ))
+  }
+  
+  # Add prior strength tag
+  results <- results %>%
+    mutate(prior_strength = paste0("kappa=", kappa_prior))
+  
+  results_kappa <- rbind(results_kappa, results)
+}
+
+# Recenter results for better visualization
+results_kappa <- results_kappa %>%
+  mutate(internal_hour_shifted = (internal_hour + 12) %% 24 - 12)
+
+# Plot the Phase Response Curves for different prior strengths
+ggplot(results_kappa, aes(x = internal_hour_shifted, y = phase_shift, color = factor(prior_strength))) +
+  geom_line(size = 1.2) +
+  geom_point(size = 2, alpha = 0.7) +
+  geom_hline(yintercept = 0, linetype = "dashed") +
+  scale_x_continuous(
+    breaks = seq(-12, 12, 1),
+    labels = function(x) ifelse(x < 0, paste0(x + 24, "h"), paste0(x, "h"))  # Recenter labels
+  ) +
+  labs(
+    title = "Phase Response Curves at 5000 Lux for Different Prior Strengths",
+    subtitle = "Varying prior concentrations (kappa)",
+    x = "Internal Hour (Midnight Center)",
+    y = "Phase Shift (Hours)",
+    color = "Prior Strength"
+  ) +
+  theme_minimal(base_size = 14) +
+  scale_color_brewer(palette = "Set1")  # Choose a visually distinct color palette
+
+```
+<div style="text-align:center; padding-top:10px; font-size:0.75rem; border:1px solid #ccc; padding:5px; margin-top:5px;">
+<strong>Figure X: Phase response curves (PRCs) at 5000 Lux for varying prior strengths.</strong> 
+This figure shows PRCs generated by the Bayesian observer model using a fixed light intensity of 5000 Lux and varying prior strengths, represented by the concentration parameter κ (kappa). The x-axis represents internal circadian time, with midnight at 0 hours, and the y-axis shows phase shifts in hours, where 0 corresponds to no phase shift. Each curve represents the predicted response to light exposure across circadian hours with different prior strengths (κ=1, 4, 8, 16). Lower κ values correspond to weaker priors with greater uncertainty, leading to larger phase shifts, while higher κ values correspond to stronger priors with tighter distributions, leading to smaller phase shifts. The PRCs reflect how the combination of prior certainty and light input influences the model’s ability to adapt its circadian phase, with weaker priors allowing for more flexibility in response to environmental cues.
+</div>
+
+I CAN INCLUDE DATA HERE FROM MICE IN TRAINED IN UNUSUAL LIKE DARK CYCLES, BUT IT MIGHT NOT BE NECESSARY  AND WOULD TAKE PROBALLY TWOO WEEKS TO DO IT POPERLY. HOWEVER HAS REST AND ACTIVITY IN MICE IN 10 10 LD ENVIROMENTS AND SCN SLICE DATE THAT INDIVATED THE MODEL CAN PREDICT PHASES SHIFTS IN SCN SLICES
+
+
+## The Taxonomy of Light is not fixed
+Light intensity is only one property of light. The central circadian clock adjusts its phase in response to various components of environmental light, including intensity, spectral composition (color), and the rate of change of light These properties help synchronize the clock with external time, but their relative importance may vary depending on the time of day and environmental context (Foster et al., 2020). At dawn, a combination of increasing light intensity, a rapid rate of change in brightness, and a spectral shift from red to blue light provides reliable cues that signal the start of the day. These inputs help advance the clock, aligning physiology and behavior with the daytime. By contrast, at midday, both the intensity variance and spectral composition, dominated by blue light, are relatively constant. Light levels tend to fluctuate less, and changes in color and brightness are small and slow. This consistency may explain why there are minimal phase shifts in the middle of the day, as the lack of variation and coordination between light properties provides fewer informative cues for resetting the clock. By evening, the gradual decline in intensity and a shift back toward red-dominated light indicate the transition to night, preparing the system for rest (Lucas et al., 2014; Czeisler et al., 1986). At this time, multiple light properties change together again, although more slowly than at dawn, providing information about the approach of night even at lower light levels. From a Bayesian perspective, the clock may integrate these light properties by taking into account not only their average values, but also how much each property varies and how different properties tend to change together in natural environments. Some cues are stable at certain times of day, while others vary more, and some features, such as intensity and color, often rise and fall together. This allows the clock to dynamically weight these properties based on how reliable they are at a given time, while also incorporating prior expectations derived from the endogenous prediction of the time of day. This selective weighting allows the clock to use certain aspects of light while down-weighting others, depending on how well the observed cues align with its expectations. For instance, if the spectral composition (color) of light does not match the intensity level that is normally observed at that time of day, the clock may reduce the influence of one cue relative to the other to resolve the mismatch and produce an estimate of the true latent time of day. This adaptive process allows the clock to remain aligned with the external day–night cycle, even under noisy or conflicting environmental conditions. The Bayesian framework provides a way to describe this differential use of light properties across the day that can be tested empirically. Ambient light exposure was recorded using a wrist-worn device that measures broadband visible light exposure, defined as light intensity measured by a sensor with broad spectral sensitivity, such that light from many wavelengths contributes simultaneously to the recorded signal. From this measurement, multiple photoreceptor-weighted light channels were derived using the CIE S 026:2018 α-opic framework. These channels provide different weighted descriptions of the same light environment rather than direct measurements of discrete wavelength bands.
+Photopic illuminance reflects overall visual brightness and is weighted by the standard photopic luminous efficiency function, with peak sensitivity near 555 nm. Melanopic equivalent daylight illuminance reflects weighting toward shorter wavelengths, with peak sensitivity near 480 nm. Cone-specific channels weight light according to the sensitivities of short-, medium-, and long-wavelength cones, with peak sensitivities near 420–440 nm, 530–540 nm, and 560–565 nm, respectively. Differences between these channels therefore reflect relative spectral weighting rather than absolute intensity or direct wavelength content.
+Spectral composition was summarised by comparing short- and long-wavelength–weighted channels using differences between log₁₀-transformed values. These differences indicate whether light at a given time point was weighted more toward shorter or longer wavelengths, independent of overall brightness. Negative values indicate relatively greater long-wavelength weighting, while values closer to zero indicate a more balanced contribution of short and long wavelengths.
+Using this approach, clear differences in spectral balance were observed across the day. During twilight periods, particularly dawn, light was consistently weighted toward longer wavelengths relative to shorter wavelengths. Mean short-to-long wavelength ratios during dawn indicated that short-wavelength–weighted signals were approximately three quarters of long-wavelength–weighted signals. In contrast, during the middle of the day, these ratios were closer to zero and showed greater spread, indicating relatively higher short-wavelength weighting and increased variability. The range of spectral balance during twilight was narrower than during midday, indicating that twilight light was not only longer-wavelength weighted on average but also more consistent in its relative spectral composition.
+Together, these results show that twilight light is characterised by a reliable long-wavelength–biased spectral profile, whereas daytime light spans a broader and more variable range of short- and long-wavelength weighting. These patterns describe structure in the ambient light environment itself and are reported without reference to physiological mechanisms.
+
+To quantify how combinations of light features constrain time of day, we estimated the empirical probability of encountering specific patterns of ambient light as a function of clock time. Light intensity was expressed in physical units using photopic illuminance, and a moderate twilight-relevant range was defined as 50–500 lux. This range is uncommon at midnight, less frequent at midday, and typical of dawn and dusk conditions. In addition to intensity, we considered spectral balance, quantified using the short-to-long wavelength ratio (s–l), and directional information describing how both intensity and spectral balance changed over time.
+A dusk-like light event was defined by the conjunction of four empirically specified features: (i) photopic illuminance between 50 and 500 lux, (ii) long-wavelength-biased spectral composition (s–l ≤ −0.536; lowest quartile within this intensity range), (iii) decreasing intensity over time (d_logPhot ≤ −0.0778 per minute; lowest quartile), and (iv) a concurrent shift toward longer wavelengths (d_s–l ≤ −0.0397 per minute; lowest quartile). This definition captures not only the level and colour of light, but also the coordinated direction of change characteristic of the evening transition.
+The probability of encountering this combination of features depended strongly on time of day. At midnight (clock hour 0), the probability of the dusk-like event was p = 0.0011, indicating that moderately intense, red-shifted light that is dimming and becoming more long-wavelength-weighted is rarely observed during the night. During the middle of the day (around clock hour 12), the probability remained low, reflecting the fact that although moderate intensities and changes in brightness occur during daytime, they are seldom accompanied by sustained long-wavelength bias and coordinated directional change. In contrast, during the evening transition, the probability increased substantially. The dusk-like event reached its maximum probability at clock hour 14, with p = 0.0162, making it more than an order of magnitude more likely at dusk than at midnight and several times more likely than at midday.
+A complementary dawn-like light event was defined using the same intensity and spectral balance criteria, but with opposite directional constraints: increasing intensity (d_logPhot ≥ 0.138 per minute; highest quartile) and a shift toward shorter wavelengths (d_s–l ≥ 0.0417 per minute; highest quartile). This event was also rare at midnight (p ≈ 0.001–0.002) and uncommon at midday, but became more likely during the morning transition, peaking at p = 0.0131. Importantly, both dawn and dusk were characterised by long-wavelength-biased light within the same intensity range; the distinction between them emerged only when the direction of change in intensity and spectral balance was taken into account.
+Taken together, these results show that while any single feature—such as moderate intensity or red-shifted spectral composition—occurs across a wide range of times, their joint occurrence is temporally specific. In particular, the probability of encountering moderately intense light that is red-shifted and decreasing in intensity is much higher at dusk than at either midnight or midday. In a Bayesian framing, this conjunction of intensity, colour, rate of change, and direction of change defines a multivariate likelihood that is more sharply peaked in time than likelihoods based on intensity alone, thereby reducing uncertainty in estimates of external time and providing a richer signal for circadian phase adjustment.
+
+```{r, echo=FALSE}
+knitr::include_graphics("lightcom.png")
+```
+<div style="text-align:center; padding-top:10px; font-size:0.75rem; border:1px solid #ccc; padding:5px; margin-top:5px;">
+<strong>Figure X: Phase response curves (PRCs) at 5000 Lux for varying prior strengths.</strong> 
+This figure shows the probability of combined light events across the 24-hour day, with clock time (hours) on the x-axis and the empirical probability of observing each multivariate light event on the y-axis. Ambient light exposure was measured using a wrist-worn device and expressed as photopic illuminance, while spectral composition was summarised using the short-to-long wavelength ratio (s–l) derived from α-opic photoreceptor-weighted channels. Directional features describing the rate and direction of change in light intensity (d_logPhot) and spectral balance (d_s–l) were also computed. A dusk-like light event was defined by the conjunction of four empirically specified features: (i) photopic illuminance between 50 and 500 lux, (ii) long-wavelength–biased spectral composition (s–l ≤ −0.536; lowest quartile within this intensity range), (iii) decreasing intensity over time (d_logPhot ≤ −0.0778 min⁻¹; lowest quartile), and (iv) a concurrent shift toward longer wavelengths (d_s–l ≤ −0.0397 min⁻¹; lowest quartile). A complementary dawn-like event used the same intensity and spectral composition criteria but with the opposite directional changes: increasing intensity (d_logPhot ≥ 0.138 min⁻¹; highest quartile) and a shift toward shorter wavelengths (d_s–l ≥ 0.0417 min⁻¹; highest quartile). Although spectral composition within this moderate intensity range was similar at dawn and dusk, with both periods showing a long-wavelength bias, the direction and rate of change in light properties distinguished the two transitions. Dawn was characterised by increasing intensity and a shift toward shorter wavelengths, whereas dusk was characterised by decreasing intensity and a shift toward longer wavelengths. When these directional changes were considered together with intensity and spectral composition, the probability of the dusk-like event increased markedly during the evening transition and reached its maximum at clock hour 14 (p = 0.0162). Dawn-like events also increased during the morning transition, peaking at p = 0.0131. These results show that while intensity and spectral balance alone occur across much of the day, the coordinated direction and rate of change in these properties distinguishes dawn from dusk and produces the highest probability of co-occurrence during the evening transition.
+</div>
+
+Could use Rob Lucas data here showing when a mouse is IN A LIGHT ENVIRONMENT WHERE THE INTENSITY IS RANDOM, IT USES THE COLOUR OF LIGHT AS A PREDOMINANT TIMING QUEUE
+
+### the duration of a light pulse and Saturation Effect explained by Recursive Computations
+
+Light exposure does not always produce phase shifts in direct proportion to its duration. Instead, the relationship between light duration and phase shift often exhibits a saturation effect, whereby initial exposure produces large adjustments, but further exposure yields progressively smaller shifts. This phenomenon is well-documented in biological circadian systems and can be explained by the recursive nature of the model’s update step. When light is first observed, the discrepancy between the clock’s internal estimate and the light-derived likelihood is relatively large. This results in a high innovation, which increases the gain and causes the posterior belief to shift substantially. However, as the clock updates its belief repeatedly over the course of prolonged light exposure, the gap between the predicted belief and the likelihood diminishes. This leads to progressively smaller prediction errors and, consequently, reduced innovation. As innovation decreases, so too does the gain. With a lower gain, each subsequent update relies more heavily on the clock’s existing belief and less on the new sensory input. This dampening effect prevents the clock from continuing to shift indefinitely in response to prolonged light, effectively saturating the phase shift. In this way, the model ensures that phase adjustments are large when the discrepancy is meaningful, but gradually taper off as the clock’s belief becomes better aligned with the environmental signal. This dynamic reflects a biologically adaptive strategy. By reducing the magnitude of phase shifts over time, the clock avoids excessive or unstable adjustments in response to continuous or repeated light exposure. 
+
+```{r, echo=FALSE}
+# Load required libraries
+library(circular)
+library(readr)
+library(dplyr)
+library(ggplot2)
+
+# Load and preprocess real-world light data
+light <- read_csv("light_exposure.csv", show_col_types = FALSE)
+
+if ("datatime" %in% names(light) && !"datetime" %in% names(light)) {
+  light <- light %>% rename(datetime = datatime)
+}
+
+light <- light %>%
+  mutate(
+    datetime = ymd_hms(datetime),
+    hour     = hour(datetime),
+    PhotopicLux = as.numeric(PhotopicLux),
+    logLux   = log10(PhotopicLux + 0.1)  # Avoid log(0)
+  )
+
+# Compute hourly mean and SD of light in log space
+hourly <- light %>%
+  group_by(hour) %>%
+  summarise(
+    mean_log = mean(logLux, na.rm = TRUE),
+    sd_log   = sd(logLux, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+# Function to calculate light likelihood for a given hour
+calculate_light_likelihood <- function(hourly_stats, observed = log10(5000)) {
+  sapply(0:23, function(current_hour) {
+    mean_log <- hourly_stats %>% filter(hour == current_hour) %>% pull(mean_log) %>% first()
+    sd_log   <- hourly_stats %>% filter(hour == current_hour) %>% pull(sd_log) %>% first()
+    if (is.na(mean_log) || is.na(sd_log) || sd_log <= 0) {
+      return(1e-10)  # Assign a very small fallback likelihood for invalid values
+    }
+    dnorm(observed, mean = mean_log, sd = sd_log)
+  })
+}
+
+# Define simulation parameters
+N <- 24  # Number of discrete phases in the circular clock
+phi <- seq(0, 2 * pi, length.out = N)
+phi <- circular(phi, type = "angles", units = "radians", modulo = "asis", rotation = "counter")
+kappa_prior <- 4  # Concentration parameter for the prior belief
+kappa_transition <- 4  # Concentration parameter for the prediction step uncertainty
+delta_phi <- 2 * pi / N  # Angular adjustment corresponding to one hour
+
+# Recursive simulation for light pulses of 5000 lux over first 5 hours after midnight
+light_intensity <- log10(5000)  # Log-transformed intensity for 5000 lux
+max_duration <- 5  # Simulate only the first five hours
+mu_hour <- 0  # Assume the light pulse starts at midnight
+mu_phi <- 2 * pi * mu_hour / N
+
+# Initialize an empty data frame to store results
+results_df <- data.frame(Duration = integer(), PhaseShift = numeric())
+
+# Loop to fit the model for durations of 1–5 hours
+for (duration in 1:max_duration) {
+  prior_belief <- dvonmises(phi, mu = mu_phi, kappa = kappa_prior)
+  prior_belief <- prior_belief / sum(prior_belief)  # Normalize prior
+  
+  cumulative_phase_shift <- 0  # Track cumulative phase shift across recursive updates
+  
+  for (t in 1:duration) {
+    # Step 1: Predict the belief forward by one hour
+    predicted_belief <- numeric(N)
+    for (i in 1:N) {
+      mu_shifted <- (phi[i] + delta_phi) %% (2 * pi)
+      kernel <- dvonmises(phi, mu = mu_shifted, kappa = kappa_transition)
+      predicted_belief <- predicted_belief + prior_belief[i] * kernel
+    }
+    predicted_belief <- predicted_belief / sum(predicted_belief)  # Normalize
+    
+    # Step 2: Compute likelihood for light intensity
+    likelihood <- calculate_light_likelihood(hourly, observed = light_intensity)
+    likelihood <- likelihood / sum(likelihood)  # Normalize likelihood
+    
+    # Step 3: Update belief using Bayes' rule
+    posterior_belief <- predicted_belief * likelihood
+    posterior_belief <- posterior_belief / sum(posterior_belief)  # Normalize posterior
+    
+    # Step 4: Measure phase shift between prior and posterior
+    mean_phi_prior <- atan2(sum(prior_belief * sin(phi)), sum(prior_belief * cos(phi)))
+    mean_phi_posterior <- atan2(sum(posterior_belief * sin(phi)), sum(posterior_belief * cos(phi)))
+    phase_shift <- ((mean_phi_posterior - mean_phi_prior + pi) %% (2 * pi)) - pi  # Phase shift within [-pi, pi]
+    phase_shift <- phase_shift * N / (2 * pi)  # Convert from radians to circadian hours
+    
+    cumulative_phase_shift <- cumulative_phase_shift + phase_shift  # Add to cumulative phase shift
+    
+    # Step 5: Set posterior as the new prior for the next iteration
+    prior_belief <- posterior_belief
+  }
+  
+  # Store cumulative results for this duration
+  results_df <- rbind(results_df, data.frame(Duration = duration, PhaseShift = cumulative_phase_shift))
+}
+
+# Plot the diminishing phase shift effect for the first 5 hours after midnight
+ggplot(results_df, aes(x = Duration, y = PhaseShift)) +
+  geom_line(color = "darkblue", size = 1.2) +
+  geom_point(color = "black", size = 2) +
+  labs(
+    title = "Cumulative Phase Shift After Midnight",
+    subtitle = "Light pulse (5000 lux) applied at midnight, for the first 5 hours",
+    x = "Pulse Duration (hours)",
+    y = "Cumulative Phase Shift (hours)"
+  ) +
+  theme_minimal(base_size = 14)
+```
+
+## The Influence of Non-Photo Timning Cues
+
+## Discussiion 
+
+## Discussion
+
+**Limitations of deterministic circadian models**
+
+- Previous models of central clock function have been successful in describing biological oscillators theoretically and under controlled laboratory conditions (E.N. Brown and Czeisler, 1992; E.N. Brown et al., 2000; E.N. Brown and Luithardt, 1999; Forger, Jewett, and Kronauer, 1999; Kim, Zavala, and Kim, 2020; St. Hilaire et al., 2007; Klerman and St. Hilaire, 2007; Asgari-Targhi and Klerman, 2019).
+
+- However, these models rely on deterministic mathematical approaches, such as differential equations, which are traditionally used to describe simple oscillators in physical systems, like the rhythmic swinging of a pendulum and its smooth functional form (Reid and King, 2009; Fay, 2002).
+
+- While informative, by removing noise from the signal, the respective approaches may not capture the stochastic nature of biological timekeeping.
+
+**Species differences in circadian light sensitivity**
+
+- Mice and humans differ in the light levels required to produce reliable circadian phase shifts, with mice typically responding to much lower illuminance than humans.
+
+- These differences need not imply fundamental differences in the underlying photoreceptive or circadian machinery.
+
+- Nocturnal species such as mice encounter a relatively narrow range of light intensities, with most exposure occurring under dim or twilight conditions.
+
+- Diurnal humans experience light across several orders of magnitude, from dim indoor lighting to bright daylight.
+
+- As a result, a given light level may be more informative about time of day for a mouse than for a human, because it falls further from the range of values typically encountered during the mouse’s active period.
+
+**Environmental statistics and internal representations of light**
+
+- One way to interpret this difference is that the circadian clock may maintain an internal representation of the statistical structure of the light environment, shaped by prior exposure.
+
+- This representation would include not only typical light levels but also their variability and temporal structure across the day.
+
+- Light inputs could then be evaluated relative to these expectations.
+
+- Phase adjustments would depend on how consistent an observed light signal is with the range of values normally encountered at a given circadian phase.
+
+- In this view, apparent differences in light sensitivity between species may reflect differences in learned environmental statistics rather than fundamental differences in the mechanisms of circadian photoreception.
+
+**Attractor dynamics of circadian phase estimation**
+
+- One way to interpret how the clock represents the structure of the light environment is to consider that circadian phase may be maintained within a dynamical system that behaves like an attractor.
+
+- In such a system, the internal estimate of time would correspond to a stable state or trajectory toward which neural activity tends to return in the absence of strong external input.
+
+- Light exposure would then act as a perturbation that shifts the state of the system.
+
+- The magnitude of the shift would depend on how strongly the incoming signal conflicts with the current state and how stable that state is.
+
+- After the perturbation, the system would tend to relax back onto its intrinsic trajectory, reflecting the natural progression of the endogenous circadian rhythm.
+
+- The stability of the attractor could reflect the precision of the clock’s internal estimate.
+
+- The structure of the attractor landscape may be shaped over time by the statistical regularities of the light environment that the organism experiences.
+
+**Analogy with head direction attractor systems**
+
+- A similar principle is observed in neural systems involved in spatial navigation, particularly the head direction system.
+
+- In these networks, populations of neurons form a ring attractor that maintains a stable representation of the animal’s heading, even in the absence of visual input.
+
+- Sensory cues such as visual landmarks can shift this representation when they conflict with the internally maintained estimate.
+
+- Once the perturbing input is removed, activity settles back into the attractor dynamics that reflect the animal’s ongoing movement.
+
+- The circadian clock may operate in an analogous manner, maintaining a stable estimate of circadian phase that is gradually updated by environmental cues.
+
+- In this view, light does not simply reset the clock in a stimulus–response manner, but instead influences a continuously maintained internal representation whose dynamics depend on both internal stability and the reliability of external information.
+
+**Dim evening light and circadian phase shifts**
+
+- Exposure to dim light from electronic devices in the evening has been shown to delay circadian phase under controlled laboratory conditions.
+
+- For example, Chang et al. (2015) reported that reading on a light-emitting e-reader at approximately 30–40 lux in the hours before sleep was associated with measurable phase delays and reduced evening melatonin.
+
+- However, light levels of this magnitude are not unusual in the early evening.
+
+- In many indoor environments, illuminance between roughly 10 and 50 lux is commonly encountered between 18:00 and 22:00.
+
+- Measurements of real-world light exposure show that this range falls within the typical distribution of evening light.
+
+**Probabilistic interpretation of dim evening light**
+
+- From a probabilistic perspective, such illumination lies within the expected range of values for that time of day.
+
+- These signals therefore carry relatively limited information about the precise time of day.
+
+- Under these conditions, a large phase shift would not necessarily be advantageous, because the signal does not uniquely indicate a transition in the external light–dark cycle.
+
+**Functional role of reduced sensitivity to dim light**
+
+- The biological function of a relatively weak or variable response to dim evening light may therefore be to preserve stability of the circadian estimate in environments where low-intensity illumination is common and ambiguous.
+
+- If the clock were to shift substantially in response to every encounter with modest light levels, it would be vulnerable to frequent and potentially destabilising phase adjustments arising from ordinary evening behaviour in typical indoor lighting conditions.
+
+- A system that weights cues according to their reliability would tend to down-weight dim and slowly varying light when it is consistent with the expected structure of the evening environment.
+
+- At the same time, the system would remain responsive to brighter or more statistically unusual signals.
+
+- In this way, limited sensitivity to modest evening light may help maintain alignment with the solar day while avoiding unnecessary phase resetting in response to routine environmental variation.
+
+**Integration of multiple timing cues**
+
+- Crucially, Bayesian models can describe the weighting of multiple timing cues.
+
+- These cues include not only the components of light.
+
+- They also allow the integration of non-photic cues that may influence central time.
+
+- These may include external cues such as ambient temperature.
+
+- Peripheral clocks in tissues and organs such as the lungs and heart may also feed back to alter central time.
+
+- It would be an exception, not the rule, if the master clock were not integrating multiple sources of information.
+
+- Integration of multiple signals is a fundamental principle of mammalian neural biology.
+
+**Relative coding in sensory systems**
+
+- Studies of retinal ganglion cells demonstrated that neurons in the retina possess centre–surround receptive fields, such that their responses depend on the difference between luminance in the centre of the receptive field and the surrounding region (Kuffler, 1953; Hartline & Ratliff, 1957).
+
+- As a consequence, the visual system is highly sensitive to luminance contrast, which enhances the detection of edges and boundaries within natural scenes.
+
+- Uniform illumination produces relatively weak neural responses, whereas abrupt spatial differences in brightness evoke strong activity.
+
+- Psychophysical studies further demonstrate that visual perception depends on relative differences rather than absolute light levels.
+
+- Classic visual phenomena such as Mach bands arise because the visual system exaggerates differences between neighbouring regions (Ratliff, 1965).
+
+- Brightness perception depends strongly on the surrounding visual context, so that identical luminance values can appear different depending on the contrast with neighbouring regions.
+
+- The principle of relative coding extends beyond vision to other sensory domains.
+
+- In audition, neural responses adapt to prevailing sound levels and emphasize changes relative to background noise (Viemeister & Bacon, 1988; Dean, Harper, & McAlpine, 2005).
+
+- In interoception, contemporary models propose that perceptions of bodily states arise from comparisons between incoming sensory signals and expected physiological conditions (Barrett & Simmons, 2015; Van den Bergh et al., 2017).
+
+- Together, these findings across sensory modalities suggest that perceptual systems are organized to detect contrasts, differences, or deviations rather than absolute stimulus values.
+
+- Encoding relative differences allows sensory systems to reduce the influence of environmental variability and extract biologically meaningful information from complex and fluctuating sensory inputs.
