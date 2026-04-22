@@ -1,7 +1,12 @@
 ---
 title: "Photoentrainment in Mammals as Bayesian Inference"
-authors: 
-  - name: "*Danny M. Ball & Maarten Speekenbrink"
+author: 
+  - name: Danny M. Ball
+    affiliations:
+      - name: Institute of Cognitive Neuroscience, University College London
+  - name: Maarten Speekenbrink
+    affiliations:
+      - name: Department of Experimental Psychology, University College London
   
 format:
   html:
@@ -15,7 +20,7 @@ format:
 
 ```{r}
 #| label: setup
-#| include: FALSE
+#| include: false
 
 # Global options to suppress warnings across all chunks
 knitr::opts_chunk$set(warning = FALSE)
@@ -35,11 +40,13 @@ library(ggpubr)
 
 ```{r}
 #| label: download data
+#| include: false
 
 if(!file.exists("light_exposure.csv")) {
   download.file("https://figshare.manchester.ac.uk/ndownloader/files/42163029", destfile="light_exposure.csv")
 }
 ```
+
 ## Abstract
 For biological clocks to be useful, they need to align with astronomical time, determined by the Earth’s 24-hour rotation. In mammals, this is predominantly accomplished through a process called photoentrainment, whereby light is captured by the retina and transmitted to the brain’s central circadian clock, the suprachiasmatic nucleus, to help synchronize daily rhythms of physiology and behaviour with the solar day. Here, we suggest that photoentrainment can be understood within a Bayesian framework. In this view, the central clock maintains an internal estimate of circadian phase (the prior), representing the time of day, and uses this to generate predictions about the probability of observing environmental time cues, such as the magnitude of ambient light intensity (the likelihood). These predictions are combined with incoming sensory input to update the estimate of time (the posterior), with the relative influence of each component determined by their relative uncertainty. Using this framework, we describe how the central clock may maintain synchrony with the solar day under noisy and variable light environments. We show how circadian phenomena, including the shape of phase response curves, can emerge from the interaction between the clock’s internal state, its phase, and the probability of encountering light at different times of day as determined by light history. We further consider how differences in light sensitivity between species, such as mice and humans, may reflect adaptation to the statistical structure of natural illumination rather than fundamental differences in circadian mechanisms. Finally, we describe how multiple components of light, including intensity and spectral composition, may be integrated according to their reliability to refine estimates of time of day.
 
@@ -298,6 +305,397 @@ grid.arrange(p1, p2, p3, p4, ncol = 2)
 
 ## Bayesian Clock Model formal description
 
+Assume an organism receives a series of measurements $Y_i$, $i=1, \ldots$, at times $\tau_i$, where the intervals $\delta_i = \tau_i - \tau_{i-1}$ may be irregularly spaced according to distribution $\delta_i \sim p_i(\delta)$. After receiving measurement $Y_i$, the organism would like to estimate the phase (time of day) $\phi_i = \phi(\tau_i) \in [0; 2\pi]$. We will assume the organism uses Bayesian inference, equating estimation of $\phi_i$ with computing a posterior distribution $p_i(\phi) = p(\phi_i|y_1,\ldots,y_i)$.
+
+Assume $p_i(\phi)$ is available. Upon receiving the next measurement $y_{i+1}$, the organism needs to compute
+
+$$
+\begin{aligned} p_{i+1}(\phi) &\propto \int_{\delta} p(y_{i+1}|\phi) p_i(\phi - \phi(\delta)) p_i(\delta) \\
+& \propto p(y_{i+1}|\phi) \hat{p}_i(\phi) \end{aligned}
+$$
+
+where $\hat{p}_i(\phi) = \int_{\delta} p_i(\phi - \phi(\delta)) p_j(\delta)$ is the predictive distribution of $\phi$ accounting for the passage of time between measurements.
+
+Both $p_i(\phi)$ and $\hat{p}_i(\phi)$ should be circular distributions. The likelihood $p(y|\phi)$ should be appropriate for the type of measurement. For light intensity, it's support should be $y \in \mathbb{R}^{+}$. The support for the measurement interval distribution $p(\delta)$ should always be $\delta \in \mathbb{R}^{+}$.
+
+1. *Prior*. Assume an ensemble of particles j=1, \ldots, N$, each representing a particular phase $\tilde{\phi}_j \in [0; 2\pi]$, and associated weight $w_j \approx p_i(\tilde{\phi}_j)$ that appoximates the posterior probability of that phase, with $\sum_j w_j = 1$.
+
+2. *Propagation*. For $j = 1, \ldots, N$, sample $\tilde{\delta}_j \sim p(\delta)$, and set $\tilde{\phi}_j = \tilde{\phi}'_j + \delta_j$. 
+
+3. *Posterior*. For $j = 1, \ldots, N$, set $w'_j = w_j \times p(y_{j+1}|\tilde{\phi}'_j)$.
+
+4. *Normalize*. For $j = 1, \ldots, N$, set $\tilde{\phi}_j = \tilde{\phi}'$ and $w_j = w'_j/\sum_j w'_j$.
+
+
+```{r, echo=FALSE}
+#| label: fig-particle-bayesian-clock-illustration
+#| echo: false
+#| fig-cap: "Bayesian Clock Model. The Bayesian clock model provides a framework for understanding how the circadian central clock dynamically estimates and adjusts its internal representation of time. In this model, the central clock's estimate of time is represented on a circular grid divided into 24 evenly spaced points, each corresponding to one hour of the day. The process begins with the internal clock's prior belief about the current time (Step 1, top left panel), which is distributed across the points on the grid. Initially, the belief is centered around the most probable time, in this figure midnight, with the confidence gradually decreasing for times further away. This distribution of probabilities reflects the clock’s uncertainty about its phase in relation to the astronomical day. As time progresses, the clock propagates its belief forward to account for the natural advancement of the circadian cycle in the absence of external cues (Step 2, top right panel). This prediction step reflects the passage of time, shifting the belief distribution along the circular grid. However, because the clock’s internal timekeeping is not perfectly precise, uncertainty accumulates as time goes on. The belief distribution becomes broader, indicating increasing imprecision in the clock's internal estimate during periods when no light or environmental information is available, such as during sleep. When the clock receives a light cue, it evaluates how well the observed environmental light matches the expected conditions associated with each potential phase of the day (Step 3, bottom left panel). The clock may assess several characteristics of light, including its intensity, spectral composition, rate of change, and the direction of change (e.g., whether brightness is increasing, as at dawn, or decreasing, as at dusk). Based on these observations, the model calculates how consistent the observed light conditions are with each of the possible time points on the grid, assigning higher likelihoods to phases that better match the current light conditions. In this case, the phase with highest likelihood is 6am and has a narrower distribution than the prior, indicating that the clock's internal estimate was incorrect, and thus requires phase adbelief_t0justment.  Finally, the clock integrates the information from its internal prediction and the observed light cues to refine its estimate of the current time (Step 4, bottom right). This update step combines the prior belief with the likelihood derived from the light input, dynamically weighting the relative influence of the internal prediction and external observation based on their respective uncertainties. . Stronger and more surprising light cues result in a greater adjustment of the clock’s internal estimation, while weaker or expected cues allow the prior belief to dominate. The result of this process is a posterior belief that represents the clock’s updated and refined determination of the current time. This posterior belief then becomes the new prior for subsequent cycles as the clock continuously adapts over time."
+
+light <- read_csv("light_exposure.csv", show_col_types = FALSE)
+
+if ("datatime" %in% names(light) && !"datetime" %in% names(light)) {
+  light <- light %>% rename(datetime = datatime)
+}
+
+timebreakpoints <- seq(0,1, length.out = 49)
+
+light <- light %>%
+  # mutate(across(!(datetime), ~ replace(.x, .x==0.1, NA))) |>
+  mutate(
+    datetime = ymd_hms(datetime),
+    hour     = hour(datetime),
+    minute   = minute(datetime),
+    fraction = (60*hour + minute)/(24*60),
+    PhotopicLux = as.numeric(PhotopicLux),
+    logLux   = log10(PhotopicLux)       # minimum is 0.1 so no need to avoid log(0)
+  ) |>
+    mutate(fraction_interval = findInterval(fraction, timebreakpoints))
+
+# parameters for likelihood computation
+lux_lik_pars <- light |>
+  group_by(fraction_interval) |>
+  mutate(is_lower = PhotopicLux == 0.1) |>
+  mutate(logLux_adj = if_else(PhotopicLux == 0.1, NA, logLux)) |>
+  summarise(
+    mean_log = mean(logLux_adj, na.rm = TRUE),
+    sd_log   = sd(logLux_adj,   na.rm = TRUE),
+    p_lower = mean(is_lower)
+  ) |>
+  ungroup()
+
+compute_log_lux_likelihood <- function(x, phi_idx, lux_lik_pars) {
+  if(x == log(0.1)) {
+    (lux_lik_pars$p_lower + (1-lux_lik_pars$p_lower)*dnorm(x, mean = lux_lik_pars$mean_log, sd = lux_lik_pars$sd_log))[phi_idx]
+  } else {
+    ((1-lux_lik_pars$p_lower)*dnorm(x, mean = lux_lik_pars$mean_log, sd = lux_lik_pars$sd_log))[phi_idx]
+  }
+}
+
+# Define circular grid
+N <- 500000  # Number of points to represent circadian hours
+mu_hour <- 0  # Mean direction for initial belief (12 AM)
+mu_phi <- 2 * pi * mu_hour / 24
+kappa <- 8    # Increase the sharpness (concentration parameter)
+
+# prior
+particles <- as.numeric(rvonmises(N, mu = mu_phi, kappa = kappa, control.circular=list(units="radians")))
+# sampling directly from prior, so all weights are 1/N
+weights <- rep(1/N,N)
+
+p1 <- tibble(interval = findInterval(particles/(2*pi), timebreakpoints),
+weight = weights) |>
+  # mutate(interval = factor(intervacompute_log_lux_likelihood(log(5000), findInterval(particles/(2*pi), timebreakpoints), lux_lik_pars)l)) |>
+  group_by(interval) |>
+  summarise(prob = sum(weight)) |>
+  ungroup() |>
+  ggplot(aes(x=interval, y=prob)) + geom_bar(stat = "identity", fill = "blue", alpha = 0.7) +
+  coord_polar(start = 0) +
+  labs(
+    title = "Initial Belief (Midnight)",
+    x = "Hour of Day",
+    y = "Probability Density"
+  ) + scale_x_continuous(
+    breaks = seq(0,49,by=2),  # Keep the breaks consistent with radians
+    labels = as.character(0:24)  # Show hours (0-23) as labels
+  )
+
+# belief propagation
+particles <- (particles + exp(rnorm(N, mean=log(.1), sd=.1))) %% (2*pi)
+
+
+p2 <- tibble(interval = findInterval(particles/(2*pi), timebreakpoints),
+weight = weights) |>
+  # mutate(interval = factor(interval)) |>
+  group_by(interval) |>
+  summarise(prob = sum(weight)) |>
+  ungroup() |>
+  ggplot(aes(x=interval, y=prob)) + geom_bar(stat = "identity", fill = "blue", alpha = 0.7) +
+  coord_polar(start = 0) +
+  labs(
+    title = "Belief Propagation",
+    x = "Hour of Day",
+    y = "Probability Density"
+  ) + scale_x_continuous(
+    breaks = seq(0,49,by=2),  # Keep the breaks consistent with radians
+    labels = as.character(0:24)  # Show hours (0-23) as labels
+  )
+
+
+# posterior
+weights <- weights * compute_log_lux_likelihood(log(5000), findInterval(particles/(2*pi), timebreakpoints), lux_lik_pars)
+# normalise
+weights <- weights/sum(weights)
+
+p3 <- tibble(interval = findInterval(particles/(2*pi), timebreakpoints),
+weight = weights) |>
+  # mutate(interval = factor(interval)) |>
+  group_by(interval) |>
+  summarise(prob = sum(weight)) |>
+  ungroup() |>
+  ggplot(aes(x=interval, y=prob)) + geom_bar(stat = "identity", fill = "blue", alpha = 0.7) +
+  coord_polar(start = 0) +
+  labs(
+    title = "Posterior Belief",
+    x = "Hour of Day",
+    y = "Probability Density"
+  ) + scale_x_continuous(
+    breaks = seq(0,49,by=2),  # Keep the breaks consistent with radians
+    labels = as.character(0:24)  # Show hours (0-23) as labels
+  )
+
+
+
+
+hours <- 0:(N - 1)  # Discrete hours of the day (0-23)
+phi <- 2 * pi * hours / N  # Convert hours to radians for circular representation
+
+# Common von Mises parameters
+mu_hour <- 0  # Mean direction for initial belief (12 AM)
+mu_phi <- 2 * pi * mu_hour / N
+kappa <- 4    # Increase the sharpness (concentration parameter)
+
+# Define initial belief state
+belief_t0 <- dvonmises(circular(phi), mu = mu_phi, kappa = kappa)
+belief_t0 <- belief_t0 / sum(belief_t0)  # Normalize the prior belief
+
+# Prediction function (Propagate Belief)
+predict_belief <- function(prior_belief, phi_grid, kappa_transition, delta_phi) {
+  N <- length(phi_grid)
+  predicted <- numeric(N)
+  for (i in 1:N) {
+    mu_shifted <- (phi_grid[i] + delta_phi) %% (2 * pi)
+    kernel <- dvonmises(circular(phi_grid), mu = mu_shifted, kappa = kappa_transition)
+    predicted <- predicted + prior_belief[i] * kernel
+  }
+  predicted / sum(predicted)  # Normalize the predicted belief
+}
+
+# Likelihood function
+compute_likelihood <- function(phi, light_mu_phi, kappa) {
+  likelihood <- dvonmises(circular(phi), mu = light_mu_phi, kappa = kappa)
+  likelihood / sum(likelihood)  # Normalize the likelihood
+}
+
+# Belief propagation parameters
+kappa_transition <- 8  # Increased transition concentration for tighter focus
+delta_phi <- 2 * pi / N  # Step size for propagation (1 hour forward)
+
+# Propagate belief forward (Prediction Step)
+belief_pred <- predict_belief(belief_t0, phi, kappa_transition, delta_phi)
+
+# Set likelihood to peak at midday
+light_mu_hour <- 12  # 12 PM
+light_mu_phi <- 2 * pi * light_mu_hour / N
+likelihood_kappa <- 20  # Higher concentration for likelihood
+likelihood <- compute_likelihood(phi, light_mu_phi, likelihood_kappa)
+
+# Update posterior belief
+posterior_belief <- belief_pred * likelihood  # Combine prior belief and likelihood
+posterior_belief <- posterior_belief / sum(posterior_belief)  # Normalize the posterior
+
+# Updated data frames for plotting
+df_prior <- data.frame(phi = phi, belief = belief_t0, hour = hours)
+df_prediction <- data.frame(phi = phi, belief = belief_pred, hour = hours)
+df_likelihood <- data.frame(phi = phi, belief = likelihood, hour = hours)
+df_posterior <- data.frame(phi = phi, belief = posterior_belief, hour = hours)
+
+# Define a common theme for uniform styling
+common_theme <- theme_minimal(base_size = 16) +
+  theme(
+    axis.text.x = element_text(size = 10, face = "bold"),
+    axis.text.y = element_blank(),
+    panel.grid.major = element_blank(),
+    panel.grid.minor = element_blank()
+  )
+
+# Add hour labels instead of radians for all plots
+add_hour_labels <- function(p) {
+  p + scale_x_continuous(
+    breaks = phi,  # Keep the breaks consistent with radians
+    labels = as.character(hours)  # Show hours (0-23) as labels
+  ) +
+    common_theme
+}
+
+# Plot initial belief (Midnight)
+p1 <- ggplot(df_prior, aes(x = phi, y = belief)) +
+  geom_bar(stat = "identity", fill = "blue", alpha = 0.7) +
+  coord_polar(start = 0) +
+  labs(
+    title = "Initial Belief (Midnight)",
+    x = "Hour of Day",
+    y = "Probability Density"
+  )
+p1 <- add_hour_labels(p1)
+
+# Plot belief propagation
+p2 <- ggplot(df_prediction, aes(x = phi, y = belief)) +
+  geom_bar(stat = "identity", fill = "orange", alpha = 0.7) +
+  coord_polar(start = 0) +
+  labs(
+    title = "Belief Propagation",
+    x = "Hour of Day",
+    y = "Probability Density"
+  )
+p2 <- add_hour_labels(p2)
+```{r, echo=FALSE}
+#| label: fig-bayesian-clock-illustration
+#| echo: false
+#| fig-cap: "Bayesian Clock Model. The Bayesian clock model provides a framework for understanding how the circadian central clock dynamically estimates and adjusts its internal representation of time. In this model, the central clock's estimate of time is represented on a circular grid divided into 24 evenly spaced points, each corresponding to one hour of the day. The process begins with the internal clock's prior belief about the current time (Step 1, top left panel), which is distributed across the points on the grid. Initially, the belief is centered around the most probable time, in this figure midnight, with the confidence gradually decreasing for times further away. This distribution of probabilities reflects the clock’s uncertainty about its phase in relation to the astronomical day. As time progresses, the clock propagates its belief forward to account for the natural advancement of the circadian cycle in the absence of external cues (Step 2, top right panel). This prediction step reflects the passage of time, shifting the belief distribution along the circular grid. However, because the clock’s internal timekeeping is not perfectly precise, uncertainty accumulates as time goes on. The belief distribution becomes broader, indicating increasing imprecision in the clock's internal estimate during periods when no light or environmental information is available, such as during sleep. When the clock receives a light cue, it evaluates how well the observed environmental light matches the expected conditions associated with each potential phase of the day (Step 3, bottom left panel). The clock may assess several characteristics of light, including its intensity, spectral composition, rate of change, and the direction of change (e.g., whether brightness is increasing, as at dawn, or decreasing, as at dusk). Based on these observations, the model calculates how consistent the observed light conditions are with each of the possible time points on the grid, assigning higher likelihoods to phases that better match the current light conditions. In this case, the phase with highest likelihood is 6am and has a narrower distribution than the prior, indicating that the clock's internal estimate was incorrect, and thus requires phase adjustment.  Finally, the clock integrates the information from its internal prediction and the observed light cues to refine its estimate of the current time (Step 4, bottom right). This update step combines the prior belief with the likelihood derived from the light input, dynamically weighting the relative influence of the internal prediction and external observation based on their respective uncertainties. . Stronger and more surprising light cues result in a greater adjustment of the clock’s internal estimation, while weaker or expected cues allow the prior belief to dominate. The result of this process is a posterior belief that represents the clock’s updated and refined determination of the current time. This posterior belief then becomes the new prior for subsequent cycles as the clock continuously adapts over time."
+
+# Define circular grid
+N <- 24  # Number of points to represent circadian hours
+hours <- 0:(N - 1)  # Discrete hours of the day (0-23)
+phi <- 2 * pi * hours / N  # Convert hours to radians for circular representation
+
+# Common von Mises parameters
+mu_hour <- 0  # Mean direction for initial belief (12 AM)
+mu_phi <- 2 * pi * mu_hour / N
+kappa <- 4    # Increase the sharpness (concentration parameter)
+
+# Define initial belief state
+belief_t0 <- dvonmises(circular(phi), mu = mu_phi, kappa = kappa)
+belief_t0 <- belief_t0 / sum(belief_t0)  # Normalize the prior belief
+
+# Prediction function (Propagate Belief)
+predict_belief <- function(prior_belief, phi_grid, kappa_transition, delta_phi) {
+  N <- length(phi_grid)
+  predicted <- numeric(N)
+  for (i in 1:N) {
+    mu_shifted <- (phi_grid[i] + delta_phi) %% (2 * pi)
+    kernel <- dvonmises(circular(phi_grid), mu = mu_shifted, kappa = kappa_transition)
+    predicted <- predicted + prior_belief[i] * kernel
+  }
+  predicted / sum(predicted)  # Normalize the predicted belief
+}
+
+# Likelihood function
+compute_likelihood <- function(phi, light_mu_phi, kappa) {
+  likelihood <- dvonmises(circular(phi), mu = light_mu_phi, kappa = kappa)
+  likelihood / sum(likelihood)  # Normalize the likelihood
+}
+
+# Belief propagation parameters
+kappa_transition <- 8  # Increased transition concentration for tighter focus
+delta_phi <- 2 * pi / N  # Step size for propagation (1 hour forward)
+
+# Propagate belief forward (Prediction Step)
+belief_pred <- predict_belief(belief_t0, phi, kappa_transition, delta_phi)
+
+# Set likelihood to peak at midday
+light_mu_hour <- 12  # 12 PM
+light_mu_phi <- 2 * pi * light_mu_hour / N
+likelihood_kappa <- 20  # Higher concentration for likelihood
+likelihood <- compute_likelihood(phi, light_mu_phi, likelihood_kappa)
+
+# Update posterior belief
+posterior_belief <- belief_pred * likelihood  # Combine prior belief and likelihood
+posterior_belief <- posterior_belief / sum(posterior_belief)  # Normalize the posterior
+
+# Updated data frames for plotting
+df_prior <- data.frame(phi = phi, belief = belief_t0, hour = hours)
+df_prediction <- data.frame(phi = phi, belief = belief_pred, hour = hours)
+df_likelihood <- data.frame(phi = phi, belief = likelihood, hour = hours)
+df_posterior <- data.frame(phi = phi, belief = posterior_belief, hour = hours)
+
+# Define a common theme for uniform styling
+common_theme <- theme_minimal(base_size = 16) +
+  theme(
+    axis.text.x = element_text(size = 10, face = "bold"),
+    axis.text.y = element_blank(),
+    panel.grid.major = element_blank(),
+    panel.grid.minor = element_blank()
+  )
+
+# Add hour labels instead of radians for all plots
+add_hour_labels <- function(p) {
+  p + scale_x_continuous(
+    breaks = phi,  # Keep the breaks consistent with radians
+    labels = as.character(hours)  # Show hours (0-23) as labels
+  ) +
+    common_theme
+}
+
+# Plot initial belief (Midnight)
+p1 <- ggplot(df_prior, aes(x = phi, y = belief)) +
+  geom_bar(stat = "identity", fill = "blue", alpha = 0.7) +
+  coord_polar(start = 0) +
+  labs(
+    title = "Initial Belief (Midnight)",
+    x = "Hour of Day",
+    y = "Probability Density"
+  )
+p1 <- add_hour_labels(p1)
+
+# Plot belief propagation
+p2 <- ggplot(df_prediction, aes(x = phi, y = belief)) +
+  geom_bar(stat = "identity", fill = "orange", alpha = 0.7) +
+  coord_polar(start = 0) +
+  labs(
+    title = "Belief Propagation",
+    x = "Hour of Day",
+    y = "Probability Density"
+  )
+p2 <- add_hour_labels(p2)
+
+# Plot likelihood (Midday)
+p3 <- ggplot(df_likelihood, aes(x = phi, y = belief)) +
+  geom_bar(stat = "identity", fill = "purple", alpha = 0.7) +
+  coord_polar(start = 0) +
+  labs(
+    title = "Likelihood (Midday)",
+    x = "Hour of Day",
+    y = "Probability Density"
+  )
+p3 <- add_hour_labels(p3)
+
+# Plot posterior belief
+p4 <- ggplot(df_posterior, aes(x = phi, y = belief)) +
+  geom_bar(stat = "identity", fill = "green", alpha = 0.7) +
+  coord_polar(start = 0) +
+  labs(
+    title = "Posterior Belief",
+    x = "Hour of Day",
+    y = "Probability Density"
+  )
+p4 <- add_hour_labels(p4)
+
+# Combine plots into a 2x2 grid
+grid.arrange(p1, p2, p3, p4, ncol = 2)
+
+```
+# Plot likelihood (Midday)
+p3 <- ggplot(df_likelihood, aes(x = phi, y = belief)) +
+  geom_bar(stat = "identity", fill = "purple", alpha = 0.7) +
+  coord_polar(start = 0) +
+  labs(
+    title = "Likelihood (Midday)",
+    x = "Hour of Day",
+    y = "Probability Density"
+  )
+p3 <- add_hour_labels(p3)
+
+# Plot posterior belief
+p4 <- ggplot(df_posterior, aes(x = phi, y = belief)) +
+  geom_bar(stat = "identity", fill = "green", alpha = 0.7) +
+  coord_polar(start = 0) +
+  labs(
+    title = "Posterior Belief",
+    x = "Hour of Day",
+    y = "Probability Density"
+  )
+p4 <- add_hour_labels(p4)
+
+# Combine plots into a 2x2 grid
+grid.arrange(p1, p2, p3, p4, ncol = 2)
+
+```
+
+
+
+
+
 THIS COULD PROBALLY GO IN THE APPENDIX BUT KEPT HERE FOR NOW WILL DEPEND ON THE JOURNAL 
 **Time Grid on the Circular Clock**
 
@@ -452,7 +850,7 @@ L_min <- 0.1  # sensor floor
 
 light <- light %>%
   mutate(
-    datetime    = mdy_hm(datetime),
+    datetime    = ymd_hms(datetime),
     hour        = hour(datetime),
     PhotopicLux = as.numeric(PhotopicLux),
     is_floor    = is.finite(PhotopicLux) & (PhotopicLux <= L_min),
@@ -543,7 +941,7 @@ if ("datatime" %in% names(light) && !"datetime" %in% names(light)) {
 
 light <- light %>%
   mutate(
-    datetime = mdy_hm(datetime),
+    datetime = ymd_hms(datetime),
     hour     = hour(datetime),
     PhotopicLux = as.numeric(PhotopicLux),
     logLux   = log10(PhotopicLux + 0.1)  # Avoid log(0)
@@ -659,7 +1057,7 @@ if ("datatime" %in% names(light) && !"datetime" %in% names(light)) {
 
 light <- light %>%
   mutate(
-    datetime = mdy_hm(datetime),
+    datetime = ymd_hms(datetime),
     hour     = hour(datetime),
     PhotopicLux = as.numeric(PhotopicLux),
     logLux   = log10(PhotopicLux + 0.1)  # Avoid log(0)
